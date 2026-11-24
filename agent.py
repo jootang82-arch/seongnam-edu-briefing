@@ -43,7 +43,12 @@ BAEUMSOOP_DETAIL_URL = (
 )
 SNLIB_URL = "https://www.snlib.go.kr/"
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+PREFERRED_GEMINI_FALLBACKS = (
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+)
 GEMINI_ENDPOINT_TMPL = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 )
@@ -679,10 +684,16 @@ def call_gemini_api(
 
         if not fallback_checked:
             fallback_checked = True
-            alts = list_fallback_gemini_models(api_key, current_model)
-            if alts:
-                print(f"[보완] 대체 Gemini 모델 시도: {', '.join(alts)}")
-                models_to_try.extend(alts)
+            preferred = [m for m in PREFERRED_GEMINI_FALLBACKS if m not in models_to_try]
+            alts = [
+                m
+                for m in list_fallback_gemini_models(api_key, current_model)
+                if m not in models_to_try and m not in preferred
+            ]
+            combined_alts = preferred + alts
+            if combined_alts:
+                print(f"[보완] 대체 Gemini 모델 시도: {', '.join(combined_alts)}")
+                models_to_try.extend(combined_alts)
 
     raise last_error or RuntimeError("Gemini API 호출에 실패했습니다.")
 
