@@ -1,0 +1,21 @@
+# 로컬 테스트 및 토큰이 포함된 스크립트 제외
+get_token.py
+test_send_msg.py
+
+# 환경변수 파일
+.env
+.env.*
+
+# Python 캐시 및 가상환경
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# IDE 및 OS 임시 파일
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

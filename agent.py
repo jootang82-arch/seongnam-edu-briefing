@@ -1,0 +1,1395 @@
+"""성남시 6~8세 / 11~13세 공공 교육·체험 수업 데일리 브리핑 에이전트.
+
+성남시 배움숲, 시립도서관 전체(어린이도서관 포함), 생태학습원(판교·맹산·에코성남·은행식물원),
+박물관, 청소년재단(수련관), 문화예술교육센터, 한국잡월드 등에서
+사전 신청해서 들을 수 있는 수업을 6~8세 / 11~13세 트랙으로 나눠 수집·요약하고
+카카오톡('나와의 채팅')으로 발송합니다.
+
+외부 패키지 설치 없이 Python 표준 라이브러리만으로 동작합니다.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+import hashlib
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# Windows PowerShell(CP949 등)에서 한글/이모지 출력 시 깨짐 방지
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+KST = timezone(timedelta(hours=9))
+BASE_DIR = Path(__file__).resolve().parent
+SEEN_POSTS_PATH = BASE_DIR / "seen_posts.json"
+MAX_SEEN_POSTS = 1000
+
+BAEUMSOOP_LIST_URL = "https://sugang.seongnam.go.kr/ilms/learning/learningList.do"
+BAEUMSOOP_DETAIL_URL = (
+    "https://sugang.seongnam.go.kr/ilms/learning/learningDetail.do?learning_id="
+)
+SNLIB_URL = "https://www.snlib.go.kr/"
+
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_ENDPOINT_TMPL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+)
+KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
+KAKAO_MEMO_SEND_URL = "https://kapi.kakao.com/v2/api/talk/memo/default/send"
+
+# 카카오톡 기본 텍스트 템플릿 최대 글자 수(200자) 안전 마진
+KAKAO_TEXT_MAX_LEN = 195
+
+HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
+
+class CourseHTMLParser(HTMLParser):
+    """공공 포털 HTML에서 강좌 후보(tr/li 블록, 링크, onclick)와 본문 텍스트를 추출합니다."""
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__()
+        self.base_url = base_url
+        self._skip_depth = 0
+        self._in_title = False
+        self.page_title = ""
+        self._block_stack: list[dict] = []
+        self.blocks: list[dict] = []
+        self.text_chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = True
+            return
+        if tag in ("script", "style", "noscript"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+
+        if tag in ("tr", "li", "article", "dl"):
+            self._block_stack.append({"tag": tag, "texts": [], "hrefs": [], "onclicks": []})
+        elif tag == "a" and not self._block_stack:
+            self._block_stack.append({"tag": tag, "texts": [], "hrefs": [], "onclicks": []})
+
+        if self._block_stack:
+            href = attr_map.get("href", "").strip()
+            onclick = attr_map.get("onclick", "").strip()
+            if href and not href.startswith("#"):
+                self._block_stack[-1]["hrefs"].append(href)
+            if onclick:
+                self._block_stack[-1]["onclicks"].append(onclick)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = False
+            return
+        if tag in ("script", "style", "noscript"):
+            if self._skip_depth > 0:
+                self._skip_depth -= 1
+            return
+        if self._skip_depth > 0:
+            return
+
+        if self._block_stack and self._block_stack[-1]["tag"] == tag:
+            block = self._block_stack.pop()
+            text = _normalize_ws(" ".join(block["texts"]))
+            if len(text) >= 12:
+                self.blocks.append(
+                    {
+                        "text": text,
+                        "hrefs": block["hrefs"],
+                        "onclicks": block["onclicks"],
+                    }
+                )
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.page_title += data
+            return
+        if self._skip_depth > 0:
+            return
+        cleaned = _normalize_ws(data)
+        if not cleaned:
+            return
+        self.text_chunks.append(cleaned)
+        for block in self._block_stack:
+            block["texts"].append(cleaned)
+
+
+def _normalize_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _clean_post_title(raw: str) -> tuple[str, str]:
+    """게시글 텍스트에서 게시판 말머리(판/어 등)와 등록일을 분리해 깔끔한 제목과 날짜를 반환합니다."""
+    text = _normalize_ws(raw)
+    date_match = re.search(r"(20\d{2}[.\-/]\d{1,2}[.\-/]\d{1,2})", text)
+    found_date = date_match.group(1) if date_match else ""
+    if found_date:
+        text = text.replace(found_date, " ")
+    # 성남시 도서관 말머리(예: '판/어 ', '중/어 ', '해오름 ', '공지 ') 제거
+    text = re.sub(
+        r"^(?:판/어|중/어|중앙|분당|판교|구미|서현|운중|무지개|위례|복정|수정|중원|논골|해오름|공지|알림|모집|접수)\s+",
+        "",
+        text,
+    )
+    text = _normalize_ws(text)
+    return text, found_date
+
+
+def _title_fingerprint(title: str) -> str:
+    """유사·중복 제목 판별용 정규화 키를 생성합니다."""
+    cleaned, _ = _clean_post_title(title)
+    compact = re.sub(r"[^0-9A-Za-z가-힣]", "", cleaned).lower()
+    return compact[:22]
+
+
+def _make_course_id(title: str, institution: str = "", url: str = "") -> str:
+    """강좌 중복 방지를 위한 고유 ID를 생성합니다."""
+    url_str = url or ""
+    match = re.search(r"learning_id=([A-Za-z0-9_\-]+)", url_str)
+    if match:
+        return f"baeumsoop:{match.group(1)}"
+
+    snlib_match = re.search(r"postIdx=(\d+)", url_str)
+    if snlib_match:
+        return f"snlib:{snlib_match.group(1)}"
+
+    generic_match = re.search(
+        r"(?:seq|idx|nttId|boardSeq|eduSeq|pgmSeq|lectureIdx|progrmNo|eduIdx)=([A-Za-z0-9_\-]+)",
+        url_str,
+        re.IGNORECASE,
+    )
+    if generic_match:
+        host = urllib.parse.urlparse(url_str).netloc.lower()
+        return f"post:{host}:{generic_match.group(1)}"
+
+    fp = _title_fingerprint(title) or _normalize_ws(f"{title}|{institution}").lower()
+    digest = hashlib.sha1(fp.encode("utf-8")).hexdigest()[:12]
+    return f"course:{digest}"
+
+
+def fetch_html(url: str, timeout: int = 20) -> str:
+    """공개 웹 페이지 HTML을 가져옵니다. 일부 공공기관 인증서 체인 이슈에 대비합니다."""
+    req = urllib.request.Request(url, headers=HTTP_HEADERS, method="GET")
+
+    def _read(context: ssl.SSLContext | None = None) -> str:
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+            raw = resp.read()
+            charset = resp.headers.get_content_charset()
+            for enc in (charset, "utf-8", "euc-kr", "cp949"):
+                if not enc:
+                    continue
+                try:
+                    return raw.decode(enc)
+                except (LookupError, UnicodeDecodeError):
+                    continue
+            return raw.decode("utf-8", errors="replace")
+
+    try:
+        return _read()
+    except urllib.error.URLError as err:
+        if isinstance(err.reason, ssl.SSLCertVerificationError) and (
+            ".go.kr" in url or ".or.kr" in url
+        ):
+            print(f"[안내] {url} SSL 인증서 체인 보정 후 재시도합니다.")
+            ctx = ssl._create_unverified_context()
+            return _read(context=ctx)
+        raise
+
+
+def scrape_baeumsoop(max_pages: int = 2) -> tuple[list[dict], str]:
+    """성남시 배움숲 강좌 목록 페이지에서 후보 강좌를 수집합니다."""
+    candidates: list[dict] = []
+    seen_keys: set[str] = set()
+    raw_text_parts: list[str] = []
+
+    for page in range(1, max_pages + 1):
+        url = f"{BAEUMSOOP_LIST_URL}?pageIndex={page}"
+        try:
+            html = fetch_html(url)
+        except Exception as exc:
+            print(f"[경고] 배움숲 {page}페이지 수집 실패: {exc}")
+            break
+
+        parser = CourseHTMLParser(BAEUMSOOP_LIST_URL)
+        parser.feed(html)
+
+        if page == 1:
+            body_preview = " ".join(parser.text_chunks)
+            raw_text_parts.append(body_preview[:6000])
+            if "WELLCONN" in html or "서비스 접근 대기 중" in body_preview:
+                print(
+                    "[진단] 배움숲이 대기열(WELLCONN TRACER) JS 게이트를 사용 중 — "
+                    "시립도서관 직접 수집 + Gemini 웹 검색 보완으로 진행합니다."
+                )
+                break
+            if not parser.blocks:
+                print(
+                    f"[진단] 배움숲 HTML 수신({len(html)}자, 제목='{_normalize_ws(parser.page_title)}'), "
+                    f"파싱된 블록 0건 / 본문 미리보기: {body_preview[:160]!r}"
+                )
+
+        for block in parser.blocks:
+            joined_links = " ".join(block["hrefs"] + block["onclicks"])
+            learning_id = None
+            id_match = re.search(
+                r"(?:learning_id=|fn[A-Za-z_]*Detail\(['\"]?|fn[A-Za-z_]*View\(['\"]?)([A-Za-z0-9_\-]{4,})",
+                joined_links,
+            )
+            if id_match:
+                learning_id = id_match.group(1)
+
+            detail_url = (
+                f"{BAEUMSOOP_DETAIL_URL}{learning_id}"
+                if learning_id
+                else BAEUMSOOP_LIST_URL
+            )
+
+            text = block["text"]
+            looks_like_course = bool(learning_id) or any(
+                kw in text
+                for kw in ("접수", "수강", "도서관", "교실", "특강", "체험", "어린이", "초등", "유아")
+            )
+            if not looks_like_course or len(text) > 500:
+                continue
+
+            key = f"baeumsoop:{learning_id}" if learning_id else _make_course_id(text[:80])
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+
+            candidates.append(
+                {
+                    "id": key,
+                    "source": "성남시 배움숲",
+                    "raw_text": text,
+                    "url": detail_url,
+                }
+            )
+
+    print(f"[수집] 배움숲 후보 {len(candidates)}건 추출")
+    return candidates, "\n".join(raw_text_parts)
+
+
+# 열람실·단순 관람·행정 공지를 사전에 걸러내기 위한 제외 키워드
+NON_CLASS_EXCLUDE_KEYWORDS = (
+    "열람실",
+    "좌석",
+    "관람 안내",
+    "관람안내",
+    "관람시간",
+    "관람 시간",
+    "전시 안내",
+    "전시안내",
+    "상설전시",
+    "기획전시",
+    "개관",
+    "휴관",
+    "휴실",
+    "휴원",
+    "운영시간",
+    "이용시간",
+    "이용 안내",
+    "이용안내",
+    "도서 대출",
+    "대출 반납",
+    "대출반납",
+    "상호대차",
+    "희망도서",
+    "신착도서",
+    "도서기증",
+    "도서 기증",
+    "시설 점검",
+    "공사 안내",
+    "주차",
+    "채용",
+    "구인",
+    "입찰",
+    "수의계약",
+    "행정예고",
+    "강사 모집",
+    "강사모집",
+    "자원봉사자 모집",
+    "서포터즈 모집",
+    "회원가입",
+    "오시는 길",
+    "오시는길",
+    "운영안내",
+    "운영 안내",
+    "프로그램안내",
+    "인사말",
+    "시설안내",
+    "시설 안내",
+    "나의신청정보",
+    "희망자료",
+    "관람예약",
+    "견학신청",
+    "관련사이트",
+    "도서관달력",
+    "로봇이란",
+    "책드림",
+)
+
+# 정적 메뉴·마이페이지·달력 등 실제 수업 신청 글이 아닌 URL 패턴
+NON_CLASS_URL_PATTERNS = (
+    "contents.do",
+    "calendar.do",
+    "/mypage/",
+    "hopebook",
+    "login",
+    "sitemap",
+    "privacy",
+    "member",
+    "search.do",
+    "booksearch",
+    "greeting",
+    "location",
+    "direction",
+)
+
+# 사전 신청해서 듣는 수업·체험 프로그램 키워드
+CLASS_INCLUDE_KEYWORDS = (
+    "수강",
+    "강좌",
+    "수업",
+    "교실",
+    "특강",
+    "아카데미",
+    "프로그램",
+    "체험",
+    "교육",
+    "워크숍",
+    "캠프",
+    "동아리",
+    "생태",
+    "코딩",
+    "과학",
+    "어린이",
+    "초등",
+    "유아",
+    "청소년",
+    "모집",
+    "접수",
+    "예약",
+    "신청",
+)
+
+# 성남시 공공 교육·체험 기관 전체 목록 (생태원·박물관·청소년·문화예술·도서관)
+PUBLIC_SOURCES: tuple[tuple[str, str, str], ...] = (
+    # 1) 생태원·자연·환경 교육기관
+    ("생태원", "판교환경생태학습원", "https://ppark.seongnam.go.kr:10013/"),
+    ("생태원", "맹산환경생태학습원", "https://mpark.seongnam.go.kr:10003/main.php"),
+    ("생태원", "에코성남(탄천습지생태원)", "https://eco.seongnam.go.kr/"),
+    ("생태원", "성남시 은행식물원", "https://epark.seongnam.go.kr:10010/"),
+    # 2) 박물관·청소년·문화예술·직업체험 공공기관
+    ("박물관", "성남시 박물관", "https://museum.seongnam.go.kr/"),
+    ("박물관", "판교박물관", "https://museum.seongnam.go.kr/pangyo/"),
+    ("청소년", "성남시청소년재단(수련관)", "https://www.snyouth.or.kr/"),
+    ("문화예술", "성남문화예술교육센터(꿈꾸는예술터)", "https://www.snarte.or.kr/"),
+    ("문화예술", "성남아트센터(성남문화재단)", "https://www.snart.or.kr/"),
+    ("직업체험", "한국잡월드", "https://www.koreajobworld.or.kr/"),
+    # 3) 성남시 공공도서관 (어린이도서관 포함 전체)
+    ("도서관", "성남시 도서관 통합", "https://www.snlib.go.kr/"),
+    ("도서관", "판교어린이도서관", "https://www.snlib.go.kr/cpg/index.do"),
+    ("도서관", "중원어린이도서관", "https://www.snlib.go.kr/cjw/index.do"),
+    ("도서관", "성남시 중앙도서관", "https://www.snlib.go.kr/ct/index.do"),
+    ("도서관", "성남시 분당도서관", "https://www.snlib.go.kr/bd/index.do"),
+    ("도서관", "성남시 구미도서관", "https://www.snlib.go.kr/gm/index.do"),
+    ("도서관", "성남시 서현도서관", "https://www.snlib.go.kr/sh/index.do"),
+    ("도서관", "성남시 운중도서관", "https://www.snlib.go.kr/uj/index.do"),
+    ("도서관", "성남시 무지개도서관", "https://www.snlib.go.kr/mjg/index.do"),
+    ("도서관", "성남시 위례도서관", "https://www.snlib.go.kr/wr/index.do"),
+    ("도서관", "성남시 복정도서관", "https://www.snlib.go.kr/bj/index.do"),
+    ("도서관", "성남시 수정도서관", "https://www.snlib.go.kr/sj/index.do"),
+    ("도서관", "성남시 중원도서관", "https://www.snlib.go.kr/jw/index.do"),
+    ("도서관", "성남시 논골도서관", "https://www.snlib.go.kr/ng/index.do"),
+    ("도서관", "성남시 해오름도서관", "https://www.snlib.go.kr/hor/index.do"),
+)
+
+AGE_TRACK_SPECS: dict[str, dict[str, str]] = {
+    "6~8세": {
+        "emoji": "🐣",
+        "label": "6~8세 추천",
+        "desc": "만 6~8세 (6~7세 유아, 예비초등, 초등 1~2학년 저학년, 가족 동반 어린이 수업)",
+    },
+    "11~13세": {
+        "emoji": "🚀",
+        "label": "11~13세 추천",
+        "desc": "만 11~13세 (초등 4~6학년 고학년, 예비중등·중1, 청소년 기초 코딩·과학·생태·역사·예술 수업)",
+    },
+}
+
+
+def _is_valid_post_url(full_url: str) -> bool:
+    """정적 메뉴/달력/마이페이지 URL을 제외하고 실제 게시글·신청 페이지인지 판별합니다."""
+    lower = full_url.lower()
+    if any(pat in lower for pat in NON_CLASS_URL_PATTERNS):
+        return False
+    # 성남시 도서관(snlib.go.kr)은 실제 게시글/강좌 상세 URL만 허용
+    if "snlib.go.kr" in lower:
+        return any(
+            ok in lower
+            for ok in ("bbspostdetail", "postidx=", "lecture", "event", "edu", "apply", "view.do", "detail.do")
+        )
+    return True
+
+
+def _scrape_single_public_site(category: str, label: str, site_url: str) -> list[dict]:
+    items: list[dict] = []
+    seen_local: set[str] = set()
+    try:
+        html = fetch_html(site_url, timeout=10)
+    except Exception:
+        return items
+
+    if "WELLCONN" in html or "서비스 접근 대기 중" in html:
+        return items
+
+    parser = CourseHTMLParser(site_url)
+    parser.feed(html)
+
+    for block in parser.blocks:
+        # 링크가 3개 이상 묶인 블록은 상단/사이드 네비게이션 메뉴 컨테이너이므로 제외
+        valid_hrefs = [
+            h for h in dict.fromkeys(block["hrefs"]) if not h.lower().startswith("javascript:")
+        ]
+        if len(valid_hrefs) > 2:
+            continue
+
+        text = block["text"]
+        if len(text) < 12 or len(text) > 300:
+            continue
+        if any(ex in text for ex in NON_CLASS_EXCLUDE_KEYWORDS):
+            continue
+        if not any(kw in text for kw in CLASS_INCLUDE_KEYWORDS):
+            continue
+
+        href = valid_hrefs[0] if valid_hrefs else ""
+        if not href:
+            continue
+        full_url = urllib.parse.urljoin(site_url, href)
+        if not _is_valid_post_url(full_url):
+            continue
+
+        key = _make_course_id(text[:80], label, full_url)
+        if key in seen_local:
+            continue
+        seen_local.add(key)
+
+        items.append(
+            {
+                "id": key,
+                "category": category,
+                "source": label,
+                "raw_text": text,
+                "url": full_url,
+            }
+        )
+    return items
+
+
+def scrape_public_sites() -> list[dict]:
+    """성남시 생태원·박물관·청소년재단·문화예술·도서관 전체를 병렬 수집합니다."""
+    by_category: dict[str, list[dict]] = {}
+    seen_keys: set[str] = set()
+    seen_titles: set[str] = set()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        future_map = {
+            pool.submit(_scrape_single_public_site, cat, label, url): (cat, label)
+            for cat, label, url in PUBLIC_SOURCES
+        }
+        for future in as_completed(future_map):
+            cat, _ = future_map[future]
+            try:
+                site_items = future.result()
+            except Exception:
+                continue
+            for item in site_items:
+                fp = _title_fingerprint(item["raw_text"])
+                if item["id"] in seen_keys or (fp and fp in seen_titles):
+                    continue
+                seen_keys.add(item["id"])
+                if fp:
+                    seen_titles.add(fp)
+                by_category.setdefault(cat, []).append(item)
+
+    # 특정 기관(도서관)에만 쏠리지 않도록 카테고리별 라운드로빈으로 균형 배치
+    cat_order = ["생태원", "박물관", "청소년", "문화예술", "직업체험", "도서관"]
+    ordered_cats = [c for c in cat_order if c in by_category] + [
+        c for c in by_category if c not in cat_order
+    ]
+    candidates: list[dict] = []
+    max_len = max((len(v) for v in by_category.values()), default=0)
+    for i in range(max_len):
+        for cat in ordered_cats:
+            lst = by_category[cat]
+            if i < len(lst):
+                candidates.append(lst[i])
+
+    summary = ", ".join(f"{k} {len(by_category[k])}건" for k in ordered_cats)
+    print(f"[수집] 성남시 공공기관 총 {len(candidates)}건 추출 ({summary or '0건'})")
+    return candidates
+
+
+def list_fallback_gemini_models(api_key: str, exclude_model: str) -> list[str]:
+    """현재 API 키로 호출 가능한 일반 텍스트용 대체 Gemini Flash 모델 목록을 조회합니다."""
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("x-goog-api-key", api_key)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return []
+
+    excluded_tokens = (
+        "omni",
+        "robotics",
+        "computer",
+        "image",
+        "tts",
+        "audio",
+        "live",
+        "embedding",
+        "thinking",
+        "exp",
+        "learnlm",
+        "gemma",
+    )
+    found: list[tuple[tuple[int, int, int], str]] = []
+    for m in data.get("models") or []:
+        name = str(m.get("name", "")).replace("models/", "")
+        methods = m.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods or name == exclude_model:
+            continue
+        if not name.startswith("gemini-") or "flash" not in name:
+            continue
+        if any(tok in name for tok in excluded_tokens):
+            continue
+
+        ver_match = re.search(r"gemini-(\d+)(?:\.(\d+))?", name)
+        major = int(ver_match.group(1)) if ver_match else 0
+        minor = int(ver_match.group(2) or 0) if ver_match else 0
+        # flash-lite / stable 우선
+        stability = 2 if "lite" in name else (1 if "preview" not in name else 0)
+        found.append(((major, minor, stability), name))
+
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [name for _, name in found[:5]]
+
+
+def _post_gemini(url: str, body: bytes, api_key: str) -> dict:
+    req = urllib.request.Request(url, data=body, method="POST")
+    req.add_header("Content-Type", "application/json; charset=utf-8")
+    req.add_header("x-goog-api-key", api_key)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def call_gemini_api(
+    prompt: str,
+    api_key: str,
+    *,
+    model: str = DEFAULT_GEMINI_MODEL,
+    use_google_search: bool = False,
+    json_mode: bool = False,
+) -> str:
+    """Gemini REST API(generateContent)를 재시도·대체 모델 폴백 포함해 호출합니다."""
+    payload: dict = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+        },
+    }
+    if use_google_search:
+        payload["tools"] = [{"google_search": {}}]
+    elif json_mode:
+        payload["generationConfig"]["responseMimeType"] = "application/json"
+
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    retry_delays = (0, 3, 6)
+    models_to_try = [model]
+    fallback_checked = False
+    last_error: Exception | None = None
+
+    idx = 0
+    while idx < len(models_to_try):
+        current_model = models_to_try[idx]
+        url = GEMINI_ENDPOINT_TMPL.format(model=current_model)
+        idx += 1
+
+        for attempt, delay in enumerate(retry_delays, start=1):
+            if delay:
+                print(f"[재시도] Gemini({current_model}) {delay}초 후 {attempt}차 시도...")
+                time.sleep(delay)
+            try:
+                result = _post_gemini(url, body, api_key)
+                candidates = result.get("candidates") or []
+                if not candidates:
+                    raise RuntimeError(f"Gemini API 응답에 candidates가 없습니다: {result}")
+                parts = candidates[0].get("content", {}).get("parts") or []
+                texts = [p.get("text", "") for p in parts if p.get("text")]
+                return "\n".join(texts).strip()
+            except urllib.error.HTTPError as err:
+                detail = err.read().decode("utf-8", errors="replace")
+                last_error = RuntimeError(f"Gemini API({current_model}) HTTP {err.code}: {detail}")
+                if err.code == 429:
+                    print(f"[경고] Gemini({current_model}) 할당량/요청 제한(HTTP 429) — 다음 모델로 전환합니다.")
+                    break
+                if err.code in (500, 502, 503, 504):
+                    print(f"[경고] Gemini({current_model}) 일시적 혼잡(HTTP {err.code})")
+                    continue
+                if err.code == 404:
+                    print(f"[경고] Gemini({current_model}) 사용 불가(HTTP 404)")
+                    break
+                raise last_error from err
+            except urllib.error.URLError as err:
+                last_error = RuntimeError(f"Gemini API 네트워크 오류: {err}")
+                print(f"[경고] {last_error}")
+                continue
+
+        if not fallback_checked:
+            fallback_checked = True
+            alts = list_fallback_gemini_models(api_key, current_model)
+            if alts:
+                print(f"[보완] 대체 Gemini 모델 시도: {', '.join(alts)}")
+                models_to_try.extend(alts)
+
+    raise last_error or RuntimeError("Gemini API 호출에 실패했습니다.")
+
+
+def _normalize_age_group(raw_group: str, target_text: str = "") -> str:
+    """연령대 표기를 '6~8세' 또는 '11~13세' 표준 트랙으로 정규화합니다."""
+    combined = f"{raw_group} {target_text}"
+    has_young = any(
+        kw in combined
+        for kw in ("6~8", "6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "초1", "초2", "어린이")
+    )
+    has_older = any(
+        kw in combined
+        for kw in ("11~13", "11세", "12세", "13세", "고학년", "초등 4", "초등 5", "초등 6", "초4", "초5", "초6", "중등", "중학생", "중1", "청소년")
+    )
+    if "11~13" in raw_group:
+        return "11~13세"
+    if "6~8" in raw_group:
+        return "6~8세"
+    if has_older and not has_young:
+        return "11~13세"
+    return "6~8세"
+
+
+def filter_and_summarize_rule_based(
+    candidates: list[dict],
+    target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
+) -> list[dict]:
+    """Gemini API를 사용할 수 없을 때 규칙·키워드 기반으로 신청형 수업을 6~8세 / 11~13세로 선별합니다."""
+    young_kw = ("6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "어린이", "동화", "가족", "생태")
+    older_kw = ("11세", "12세", "13세", "고학년", "초등 4", "초등 5", "초등 6", "중학생", "청소년", "코딩", "메이커", "과학", "로봇", "토론", "수련관")
+    action_kw = ("수강", "강좌", "수업", "교실", "특강", "아카데미", "체험", "교육", "워크숍", "캠프", "모집", "접수", "신청", "예약")
+    exclude_kw = NON_CLASS_EXCLUDE_KEYWORDS + (
+        "성인",
+        "어르신",
+        "시니어",
+        "노인",
+        "실버",
+        "영유아",
+        "베이비",
+        "임산부",
+        "태교",
+        "마감",
+        "종료",
+    )
+
+    by_track: dict[str, list[dict]] = {"6~8세": [], "11~13세": []}
+    seen_fp: set[str] = set()
+    for item in candidates:
+        raw = _normalize_ws(str(item.get("raw_text", "")))
+        if not raw:
+            continue
+        if any(ex in raw for ex in exclude_kw):
+            continue
+        if not any(act in raw for act in action_kw):
+            continue
+
+        cleaned_title, found_date = _clean_post_title(raw)
+        fp = _title_fingerprint(cleaned_title)
+        if fp and fp in seen_fp:
+            continue
+
+        is_older = any(kw in raw for kw in older_kw) or item.get("category") == "청소년"
+        is_young = any(kw in raw for kw in young_kw)
+        if not is_young and not is_older:
+            continue
+
+        track = "11~13세" if (is_older and not is_young) else "6~8세"
+        if track not in target_tracks or len(by_track[track]) >= 4:
+            continue
+
+        if fp:
+            seen_fp.add(fp)
+        title = cleaned_title[:48] + ("…" if len(cleaned_title) > 48 else "")
+        by_track[track].append(
+            {
+                "id": item["id"],
+                "age_group": track,
+                "title": title,
+                "institution": item.get("source", "성남시 공공기관"),
+                "target": f"{track} 수준",
+                "period": f"공고 {found_date}" if found_date else "홈페이지 확인",
+                "summary": "",
+                "url": item.get("url") or BAEUMSOOP_LIST_URL,
+            }
+        )
+
+    result: list[dict] = []
+    for t in target_tracks:
+        result.extend(by_track.get(t, []))
+    return result
+
+
+def extract_json_payload(text: str) -> list[dict]:
+    """LLM 응답 문자열에서 JSON 배열 또는 courses 리스트를 안전하게 파싱합니다."""
+    cleaned = text.strip()
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
+    if fenced:
+        cleaned = fenced.group(1).strip()
+
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        arr_match = re.search(r"(\[[\s\S]*\])", cleaned)
+        obj_match = re.search(r"(\{[\s\S]*\})", cleaned)
+        snippet = arr_match.group(1) if arr_match else (obj_match.group(1) if obj_match else "")
+        if not snippet:
+            raise ValueError(f"JSON 형식을 찾을 수 없습니다: {text[:300]}")
+        data = json.loads(snippet)
+
+    if isinstance(data, dict):
+        items = data.get("courses") or data.get("items") or []
+        return items if isinstance(items, list) else []
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return []
+
+
+def filter_and_summarize_with_gemini(
+    candidates: list[dict],
+    api_key: str,
+    model: str,
+    today_str: str,
+    target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
+) -> list[dict]:
+    """수집된 후보에서 사전 신청형 수업을 6~8세 / 11~13세 트랙별로 필터링·요약합니다."""
+    trimmed = candidates[:60]
+    tracks_desc = "\n".join(
+        f"   - `{t}`: {AGE_TRACK_SPECS[t]['desc']}" for t in target_tracks
+    )
+    prompt = f"""오늘은 {today_str} (한국 시간)입니다.
+아래는 성남시 공공기관(도서관, 생태학습원, 식물원, 박물관, 청소년재단, 문화예술교육센터, 잡월드 등)에서 수집한 후보 데이터입니다.
+
+[엄격한 선별 기준]
+1. **사전 신청(수강신청/참가예약/접수)을 통해 직접 참여해 듣는 수업·강좌·교실·특강·체험 교육 프로그램**만 선별하세요.
+2. **절대 제외 항목 (하나라도 해당하면 무조건 탈락)**:
+   - 열람실·자료실 좌석/개방/이용시간/휴관/개관 안내
+   - 단순 관람·전시·시설 이용 안내 (사전 신청하는 교육 수업이 아닌 경우)
+   - 도서 대출·반납·희망도서·신착도서·시설공사·주차·채용·강사모집·입찰 공지
+   - 성인 전용, 시니어 전용, 0~5세 영유아 전용, 이미 마감/종료된 수업
+3. 선별한 수업은 아래 요청된 연령 트랙 중 더 알맞은 쪽으로 정확히 분류하세요(각 트랙당 최대 4건):
+{tracks_desc}
+4. 입력 데이터에 있는 사실과 URL만 사용하고, 없는 정보는 추측하지 마세요(불명확하면 "홈페이지 확인").
+5. 아래 JSON 스키마로만 응답하세요. 적합한 수업이 없으면 `{{"courses": []}}`를 반환하세요.
+
+{{
+  "courses": [
+    {{
+      "id": "입력 항목의 id 그대로 유지",
+      "age_group": "6~8세 또는 11~13세",
+      "title": "수업명 (25자 이내 간결하게)",
+      "institution": "운영 기관명 (예: 판교환경생태학습원, 판교어린이도서관)",
+      "target": "대상 (예: 6~7세 유아, 초등 4~6학년)",
+      "period": "접수 또는 수업 일정 (짧게)",
+      "summary": "수업 핵심 내용 1줄 (35자 이내)",
+      "url": "입력 항목의 url 그대로 유지"
+    }}
+  ]
+}}
+
+[수집 데이터]
+{json.dumps(trimmed, ensure_ascii=False)}
+"""
+    raw_resp = call_gemini_api(prompt, api_key, model=model, json_mode=True)
+    items = extract_json_payload(raw_resp)
+    return [
+        item
+        for item in items
+        if _normalize_age_group(str(item.get("age_group", "")), str(item.get("target", "")))
+        in target_tracks
+    ]
+
+
+def discover_via_gemini_search(
+    api_key: str,
+    model: str,
+    today_str: str,
+    seen_ids: set[str],
+    target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
+) -> list[dict]:
+    """성남시 배움숲·생태원·박물관·청소년수련관·도서관 등을 연령 트랙별로 Gemini 웹 검색으로 탐색합니다."""
+    fresh: list[dict] = []
+    local_seen: set[str] = set()
+
+    for track in target_tracks:
+        spec = AGE_TRACK_SPECS[track]
+        print(f"[탐색] Gemini 웹 검색으로 [{track}] 성남시 신청형 공공 수업을 찾는 중...")
+
+        if track == "6~8세":
+            priority_orgs = (
+                "성남시 배움숲(sugang.seongnam.go.kr), 판교어린이도서관/중원어린이도서관 등 성남시 시립도서관(snlib.go.kr), "
+                "판교환경생태학습원(ppark.seongnam.go.kr), 맹산환경생태학습원(mpark.seongnam.go.kr), "
+                "에코성남/탄천습지생태원(eco.seongnam.go.kr), 은행식물원, 판교박물관(museum.seongnam.go.kr), "
+                "성남문화예술교육센터 꿈꾸는예술터(snarte.or.kr), 한국잡월드 어린이체험관"
+            )
+        else:
+            priority_orgs = (
+                "성남시 배움숲(sugang.seongnam.go.kr), 성남시청소년재단 청소년수련관(분당판교·정자·야탑·서현·중원·수정, snyouth.or.kr), "
+                "성남시 시립도서관(snlib.go.kr), 판교환경생태학습원/맹산환경생태학습원/에코성남(eco.seongnam.go.kr), "
+                "판교박물관/성남시박물관(museum.seongnam.go.kr), 성남문화예술교육센터/성남아트센터(snarte.or.kr, snart.or.kr), "
+                "한국잡월드 청소년체험관/메카이브(koreajobworld.or.kr)"
+            )
+
+        prompt = f"""오늘은 {today_str} (한국 시간)입니다.
+Google 검색을 사용해 성남시 공공기관에서 현재 접수 중이거나 곧 모집 예정인
+**[{track}] ({spec['desc']})** 대상의 **사전 신청해서 듣는 수업·강좌·교실·체험 교육 프로그램**을 최대 4건 찾으세요.
+
+[중점 탐색 기관]
+{priority_orgs}
+
+[절대 제외]
+- 열람실·좌석·휴관·운영시간 안내, 단순 전시·박물관 관람 안내 (수업 신청이 아닌 것)
+- 성인 전용, 시니어 전용, 0~5세 영유아 전용, 이미 마감되었거나 종료된 과거 수업
+- 검색으로 확인되지 않은 임의 창작 정보 (확실한 수업이 없으면 빈 배열 반환)
+
+[출력 형식 — 설명 문구 없이 JSON만 출력]
+```json
+{{
+  "courses": [
+    {{
+      "age_group": "{track}",
+      "title": "수업명 (25자 이내)",
+      "institution": "운영 기관명 (예: 판교환경생태학습원)",
+      "target": "대상 (예: {track} / 해당 학년)",
+      "period": "접수 또는 수업 일정",
+      "summary": "수업 핵심 내용 1줄 (35자 이내)",
+      "url": "해당 수업을 신청하거나 확인할 수 있는 정확한 페이지 URL"
+    }}
+  ]
+}}
+```
+"""
+        raw_resp = call_gemini_api(prompt, api_key, model=model, use_google_search=True)
+        courses = extract_json_payload(raw_resp)
+        for item in courses:
+            title = _normalize_ws(str(item.get("title", "")))
+            if not title:
+                continue
+            if any(ex in title for ex in NON_CLASS_EXCLUDE_KEYWORDS):
+                continue
+            institution = _normalize_ws(str(item.get("institution", "")))
+            url = _normalize_ws(str(item.get("url", "")))
+            if not url.startswith(("http://", "https://")):
+                url = BAEUMSOOP_LIST_URL
+            cid = _make_course_id(title, institution, url)
+            if cid in seen_ids or cid in local_seen:
+                continue
+            local_seen.add(cid)
+            item["id"] = cid
+            item["age_group"] = track
+            item["url"] = url
+            fresh.append(item)
+
+    return fresh
+
+
+def load_seen_posts() -> list[str]:
+    if not SEEN_POSTS_PATH.exists():
+        return []
+    try:
+        data = json.loads(SEEN_POSTS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [str(x) for x in data]
+    except Exception as exc:
+        print(f"[경고] seen_posts.json 읽기 실패({exc}) — 빈 목록으로 초기화합니다.")
+    return []
+
+
+def save_seen_posts(seen_list: list[str]) -> None:
+    deduped = list(dict.fromkeys(seen_list))[-MAX_SEEN_POSTS:]
+    SEEN_POSTS_PATH.write_text(
+        json.dumps(deduped, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def format_briefing_messages(
+    courses: list[dict],
+    today_str: str,
+    *,
+    refresh_token_rotated: bool = False,
+) -> list[dict]:
+    """강좌별 신청 링크를 포함해 카카오톡 200자 제한에 맞춘 메시지 목록을 생성합니다.
+
+    각 반환 항목은 {"text": str, "url": str, "button_title": str} 형태이며,
+    글자 수가 195자를 넘으면 요약 메시지와 신청 링크 메시지로 자동 분할합니다.
+    """
+    if not courses:
+        msg = (
+            f"📚 성남시 교육 브리핑 ({today_str})\n"
+            "오늘 새로 등록된 만 6세 이상 추천 강좌가 없습니다."
+        )
+        if refresh_token_rotated:
+            msg += "\n⚠️ 카카오 Refresh Token 갱신 필요"
+        return [
+            {
+                "text": msg,
+                "url": BAEUMSOOP_LIST_URL,
+                "button_title": "배움숲 바로가기",
+            }
+        ]
+
+    messages: list[dict] = []
+    # 6~8세 트랙 먼저, 그다음 11~13세 트랙 순으로 정렬
+    track_order = {"6~8세": 0, "11~13세": 1}
+    sorted_courses = sorted(
+        courses,
+        key=lambda c: track_order.get(
+            _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", ""))),
+            2,
+        ),
+    )
+
+    track_totals: dict[str, int] = {}
+    for c in sorted_courses:
+        grp = _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
+        track_totals[grp] = track_totals.get(grp, 0) + 1
+
+    track_counters: dict[str, int] = {}
+
+    for c in sorted_courses:
+        grp = _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
+        spec = AGE_TRACK_SPECS.get(grp, AGE_TRACK_SPECS["6~8세"])
+        track_counters[grp] = track_counters.get(grp, 0) + 1
+        idx = track_counters[grp]
+        total = track_totals[grp]
+
+        title = _normalize_ws(str(c.get("title", "강좌명 미상")))
+        inst = _normalize_ws(str(c.get("institution", "")))
+        target = _normalize_ws(str(c.get("target", "")))
+        period = _normalize_ws(str(c.get("period", "")))
+        summary = _normalize_ws(str(c.get("summary", "")))
+        course_url = _normalize_ws(str(c.get("url", "")))
+        if not course_url.startswith(("http://", "https://")):
+            course_url = BAEUMSOOP_LIST_URL
+
+        prefix = (
+            f"{spec['emoji']} [{spec['label']} {idx}/{total}] ({today_str})"
+            if idx == 1
+            else f"{spec['emoji']} [{spec['label']} {idx}/{total}]"
+        )
+        lines = [prefix, f"{idx}. {title}"]
+        meta = " | ".join(part for part in (inst, target) if part)
+        if meta:
+            lines.append(f"• {meta}")
+        if period and period != "홈페이지 확인":
+            lines.append(f"• 일정: {period}")
+        # 요약이 제목과 중복되지 않을 때만 표시
+        if summary and _title_fingerprint(summary) != _title_fingerprint(title):
+            lines.append(f"• {summary}")
+
+        body = "\n".join(lines)
+        link_line = f"🔗 {course_url}"
+        combined = f"{body}\n{link_line}"
+
+        if len(combined) <= KAKAO_TEXT_MAX_LEN:
+            messages.append(
+                {
+                    "text": combined,
+                    "url": course_url,
+                    "button_title": "신청 바로가기",
+                }
+            )
+        else:
+            # 200자 제한을 넘으면 강좌 요약과 신청 링크를 2개 메시지로 깔끔하게 분할
+            if len(body) > KAKAO_TEXT_MAX_LEN:
+                body = body[: KAKAO_TEXT_MAX_LEN - 1] + "…"
+            messages.append(
+                {
+                    "text": body,
+                    "url": course_url,
+                    "button_title": "신청 바로가기",
+                }
+            )
+            link_msg = f"🔗 [{spec['label']} {idx}/{total}] 신청 링크\n{course_url}"
+            if len(link_msg) > 200:
+                link_msg = course_url[:200]
+            messages.append(
+                {
+                    "text": link_msg,
+                    "url": course_url,
+                    "button_title": "신청 바로가기",
+                }
+            )
+
+    if refresh_token_rotated:
+        messages.append(
+            {
+                "text": "⚠️ 카카오 Refresh Token이 새로 발급되었습니다. GitHub Secrets(KAKAO_REFRESH_TOKEN)를 갱신해 주세요.",
+                "url": BAEUMSOOP_LIST_URL,
+                "button_title": "배움숲 바로가기",
+            }
+        )
+
+    return messages
+
+
+def refresh_kakao_access_token(
+    rest_api_key: str,
+    refresh_token: str,
+    client_secret: str = "",
+) -> tuple[str, str | None]:
+    """카카오 Refresh Token으로 새 Access Token을 발급받습니다."""
+    form = {
+        "grant_type": "refresh_token",
+        "client_id": rest_api_key,
+        "refresh_token": refresh_token,
+    }
+    if client_secret:
+        form["client_secret"] = client_secret
+
+    data = urllib.parse.urlencode(form).encode("utf-8")
+    req = urllib.request.Request(KAKAO_TOKEN_URL, data=data, method="POST")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"카카오 토큰 갱신 실패 HTTP {err.code}: {detail}") from err
+
+    access_token = result.get("access_token")
+    if not access_token:
+        raise RuntimeError(f"카카오 토큰 갱신 응답에 access_token이 없습니다: {result}")
+
+    new_refresh_token = result.get("refresh_token")
+    if new_refresh_token:
+        print(
+            "[중요] 카카오가 새 REFRESH_TOKEN을 발급했습니다(만료 1개월 미만). "
+            "GitHub Secrets의 KAKAO_REFRESH_TOKEN을 갱신해 주세요."
+        )
+    else:
+        print("[카카오] Access Token 자동 갱신 완료 (기존 Refresh Token 유지)")
+
+    return access_token, new_refresh_token
+
+
+def send_kakao_memo(
+    access_token: str,
+    text: str,
+    *,
+    link_url: str = BAEUMSOOP_LIST_URL,
+    button_title: str = "배움숲 바로가기",
+) -> None:
+    """카카오톡 '나와의 채팅'으로 텍스트 메시지를 전송합니다."""
+    if len(text) > 200:
+        text = text[:199] + "…"
+
+    template_object = {
+        "object_type": "text",
+        "text": text,
+        "link": {
+            "web_url": link_url,
+            "mobile_web_url": link_url,
+        },
+        "button_title": button_title,
+    }
+    data = urllib.parse.urlencode(
+        {"template_object": json.dumps(template_object, ensure_ascii=False)}
+    ).encode("utf-8")
+
+    req = urllib.request.Request(KAKAO_MEMO_SEND_URL, data=data, method="POST")
+    req.add_header("Authorization", f"Bearer {access_token}")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read().decode("utf-8")
+            print(f"[카카오] 전송 성공: {body}")
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"카카오 메시지 전송 실패 HTTP {err.code}: {detail}") from err
+
+
+def resolve_kakao_token() -> tuple[str, bool]:
+    """환경변수에서 카카오 토큰을 준비합니다(Refresh Token 우선 갱신)."""
+    rest_api_key = os.getenv("KAKAO_REST_API_KEY", "").strip()
+    refresh_token = os.getenv("KAKAO_REFRESH_TOKEN", "").strip()
+    access_token = os.getenv("KAKAO_ACCESS_TOKEN", "").strip()
+    client_secret = os.getenv("KAKAO_CLIENT_SECRET", "").strip()
+
+    if rest_api_key and refresh_token:
+        try:
+            new_access, new_refresh = refresh_kakao_access_token(
+                rest_api_key, refresh_token, client_secret
+            )
+            return new_access, bool(new_refresh)
+        except Exception as exc:
+            print(f"[경고] 토큰 자동 갱신 실패({exc}) — 기존 KAKAO_ACCESS_TOKEN으로 시도합니다.")
+            if access_token:
+                return access_token, False
+            raise
+
+    if access_token:
+        print("[안내] KAKAO_REFRESH_TOKEN 미설정 — 기존 KAKAO_ACCESS_TOKEN을 사용합니다.")
+        return access_token, False
+
+    raise RuntimeError(
+        "카카오 인증 정보가 없습니다. KAKAO_REST_API_KEY + KAKAO_REFRESH_TOKEN "
+        "또는 KAKAO_ACCESS_TOKEN 환경변수를 설정해 주세요."
+    )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="성남시 만 6세 이상 공공 교육 브리핑 에이전트"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="카카오톡 발송과 seen_posts.json 저장 없이 수집·요약 결과만 콘솔에 출력",
+    )
+    parser.add_argument(
+        "--no-save",
+        action="store_true",
+        help="카카오톡은 발송하되 seen_posts.json은 수정하지 않음 (반복 테스트용)",
+    )
+    parser.add_argument(
+        "--send-empty",
+        action="store_true",
+        help="신규 강좌가 없어도 '신규 강좌 없음' 안내 메시지 발송",
+    )
+    parser.add_argument(
+        "--test-kakao",
+        action="store_true",
+        help="수집/Gemini 없이 카카오 토큰 갱신 및 테스트 메시지 발송만 검증",
+    )
+    parser.add_argument(
+        "--no-gemini",
+        action="store_true",
+        help="Gemini API를 호출하지 않고 규칙·키워드 기반으로만 필터링",
+    )
+    parser.add_argument(
+        "--age",
+        choices=("all", "6", "11"),
+        default="all",
+        help="검색할 연령 트랙 선택 (all: 6~8세 + 11~13세, 6: 6~8세만, 11: 11~13세만)",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    now_kst = datetime.now(KST)
+    today_str = now_kst.strftime("%Y-%m-%d")
+    target_tracks = (
+        ("6~8세",)
+        if args.age == "6"
+        else (("11~13세",) if args.age == "11" else ("6~8세", "11~13세"))
+    )
+    print(
+        f"=== 성남시 교육 브리핑 에이전트 시작 ({now_kst.strftime('%Y-%m-%d %H:%M KST')} | 트랙: {', '.join(target_tracks)}) ==="
+    )
+
+    if args.test_kakao:
+        access_token, rotated = resolve_kakao_token()
+        test_msg = (
+            f"✅ 성남시 교육 브리핑 연동 테스트 성공 ({today_str})\n"
+            "토큰 자동 갱신 및 나와의 채팅 발송이 정상 동작합니다."
+        )
+        send_kakao_memo(access_token, test_msg)
+        if rotated:
+            print("[참고] 새 Refresh Token이 발급되었습니다.")
+        return 0
+
+    gemini_api_key = "" if args.no_gemini else os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    if not gemini_api_key:
+        print("[안내] Gemini API 미사용 모드 — 규칙·키워드 기반 필터링으로 동작합니다.")
+
+    seen_list = load_seen_posts()
+    seen_set = set(seen_list)
+    print(f"[기록] 기존 안내 완료 강좌 수: {len(seen_set)}건")
+
+    # 1. 배움숲 및 성남시 공공기관(생태원·박물관·청소년재단·문화예술·도서관 전체) 병렬 수집
+    baeumsoop_items, _ = scrape_baeumsoop(max_pages=2)
+    public_items = scrape_public_sites()
+    all_raw = baeumsoop_items + public_items
+
+    unseen_raw = [item for item in all_raw if item["id"] not in seen_set]
+    print(f"[필터] 중복 제외 후 신규 후보: {len(unseen_raw)}건")
+
+    # 2. Gemini 필터링·요약 + 부족한 연령 트랙은 Gemini 웹 검색 보완 (장애 시 규칙 기반 폴백)
+    selected_courses: list[dict] = []
+    if gemini_api_key:
+        try:
+            if unseen_raw:
+                selected_courses = filter_and_summarize_with_gemini(
+                    unseen_raw, gemini_api_key, gemini_model, today_str, target_tracks
+                )
+            # 각 연령 트랙별로 직접 수집 결과가 2건 미만이면 웹 검색으로 보완
+            missing_tracks = tuple(
+                t
+                for t in target_tracks
+                if sum(
+                    1
+                    for c in selected_courses
+                    if _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
+                    == t
+                )
+                < 2
+            )
+            if missing_tracks:
+                grounding_courses = discover_via_gemini_search(
+                    gemini_api_key, gemini_model, today_str, seen_set, missing_tracks
+                )
+                selected_courses.extend(grounding_courses)
+        except Exception as exc:
+            print(f"[경고] Gemini 호출 실패({exc}) — 규칙·키워드 기반 필터로 자동 전환합니다.")
+            selected_courses = filter_and_summarize_rule_based(unseen_raw, target_tracks)
+    else:
+        selected_courses = filter_and_summarize_rule_based(unseen_raw, target_tracks)
+
+    # 최종 중복 방어(ID + URL + 유사 제목)·열람실/관람 제외·연령 트랙 정규화
+    final_courses: list[dict] = []
+    added_ids: set[str] = set()
+    added_urls: set[str] = set()
+    added_fps: set[str] = set()
+    for course in selected_courses:
+        title = _normalize_ws(str(course.get("title", "")))
+        if not title:
+            continue
+        if any(ex in title for ex in NON_CLASS_EXCLUDE_KEYWORDS):
+            continue
+        raw_url = _normalize_ws(str(course.get("url", "")))
+        if raw_url and not _is_valid_post_url(raw_url):
+            continue
+        grp = _normalize_age_group(
+            str(course.get("age_group", "")), str(course.get("target", ""))
+        )
+        if grp not in target_tracks:
+            continue
+        cid = _normalize_ws(str(course.get("id", ""))) or _make_course_id(
+            title,
+            str(course.get("institution", "")),
+            raw_url,
+        )
+        fp = _title_fingerprint(title)
+        if (
+            cid in seen_set
+            or cid in added_ids
+            or (raw_url and raw_url != BAEUMSOOP_LIST_URL and raw_url in added_urls)
+            or (fp and fp in added_fps)
+        ):
+            continue
+        added_ids.add(cid)
+        if raw_url:
+            added_urls.add(raw_url)
+        if fp:
+            added_fps.add(fp)
+        course["id"] = cid
+        course["age_group"] = grp
+        course["url"] = raw_url if raw_url.startswith(("http://", "https://")) else BAEUMSOOP_LIST_URL
+        final_courses.append(course)
+
+    cnt_6 = sum(1 for c in final_courses if c["age_group"] == "6~8세")
+    cnt_11 = sum(1 for c in final_courses if c["age_group"] == "11~13세")
+    print(f"[요약] 최종 선별 신규 수업: 총 {len(final_courses)}건 (6~8세: {cnt_6}건 / 11~13세: {cnt_11}건)")
+
+    send_empty = args.send_empty or os.getenv("SEND_EMPTY_BRIEFING", "").lower() == "true"
+    if not final_courses and not send_empty:
+        print("[완료] 신규 추천 강좌가 없어 카카오톡 발송을 생략합니다.")
+        return 0
+
+    # 3. 메시지 포맷팅 및 발송
+    if args.dry_run:
+        messages = format_briefing_messages(final_courses, today_str)
+        print("\n--- [DRY-RUN] 발송 예정 카카오톡 메시지 ---")
+        for i, item in enumerate(messages, start=1):
+            txt = item["text"]
+            print(
+                f"\n[메시지 {i}/{len(messages)} ({len(txt)}자) | 버튼: {item['button_title']} → {item['url']}]\n{txt}"
+            )
+        print("\n--- [DRY-RUN 종료: 발송 및 seen_posts.json 저장 생략] ---")
+        return 0
+
+    access_token, rotated = resolve_kakao_token()
+    messages = format_briefing_messages(
+        final_courses, today_str, refresh_token_rotated=rotated
+    )
+
+    for i, item in enumerate(messages, start=1):
+        txt = item["text"]
+        print(f"[발송] 메시지 {i}/{len(messages)} ({len(txt)}자) 전송 중...")
+        send_kakao_memo(
+            access_token,
+            txt,
+            link_url=item["url"],
+            button_title=item["button_title"],
+        )
+        if i < len(messages):
+            time.sleep(0.5)
+
+    # 4. 중복 방지 기록 업데이트
+    if final_courses and not args.no_save:
+        new_ids = [c["id"] for c in final_courses]
+        save_seen_posts(seen_list + new_ids)
+        print(f"[저장] seen_posts.json에 {len(new_ids)}건 기록 완료")
+    elif args.no_save:
+        print("[안내] --no-save 옵션으로 seen_posts.json을 수정하지 않았습니다.")
+
+    print("=== 브리핑 완료 ===")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"[오류] {exc}", file=sys.stderr)
+        raise SystemExit(1)
