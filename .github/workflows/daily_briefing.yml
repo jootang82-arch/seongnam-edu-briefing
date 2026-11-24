@@ -32,6 +32,14 @@ on:
           - "both"
           - "me"
           - "friends"
+      ignore_seen:
+        description: "중복 기록 무시하고 오늘 수업 다시 받기 (테스트용)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: write
@@ -63,6 +71,9 @@ jobs:
           EXTRA_ARGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --dry-run"
+          fi
+          if [ "${{ inputs.ignore_seen }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --ignore-seen"
           fi
           if [ -n "${{ inputs.send_to }}" ] && [ "${{ inputs.send_to }}" != "default" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --to ${{ inputs.send_to }}"

@@ -365,7 +365,6 @@ NON_CLASS_EXCLUDE_KEYWORDS = (
 
 # 정적 메뉴·마이페이지·달력 등 실제 수업 신청 글이 아닌 URL 패턴
 NON_CLASS_URL_PATTERNS = (
-    "contents.do",
     "calendar.do",
     "/mypage/",
     "hopebook",
@@ -416,7 +415,7 @@ PUBLIC_SOURCES: tuple[tuple[str, str, str], ...] = (
     ("생태원", "성남시 은행식물원", "https://epark.seongnam.go.kr:10010/"),
     # 2) 박물관·청소년·문화예술·직업체험 공공기관
     ("박물관", "성남시 박물관", "https://museum.seongnam.go.kr/"),
-    ("박물관", "판교박물관", "https://museum.seongnam.go.kr/pangyo/"),
+    ("박물관", "판교박물관 교육신청", "https://museum.seongnam.go.kr/pangyo/contents.do?mId=3010100000"),
     ("청소년", "성남시청소년재단(수련관)", "https://www.snyouth.or.kr/"),
     ("문화예술", "성남문화예술교육센터(꿈꾸는예술터)", "https://www.snarte.or.kr/"),
     ("문화예술", "성남아트센터(성남문화재단)", "https://www.snart.or.kr/"),
@@ -458,8 +457,10 @@ def _is_valid_post_url(full_url: str) -> bool:
     lower = full_url.lower()
     if any(pat in lower for pat in NON_CLASS_URL_PATTERNS):
         return False
-    # 성남시 도서관(snlib.go.kr)은 실제 게시글/강좌 상세 URL만 허용
+    # 성남시 도서관(snlib.go.kr)은 정적 메뉴(contents.do) 제외하고 실제 게시글/강좌 상세 URL만 허용
     if "snlib.go.kr" in lower:
+        if "contents.do" in lower:
+            return False
         return any(
             ok in lower
             for ok in ("bbspostdetail", "postidx=", "lecture", "event", "edu", "apply", "view.do", "detail.do")
@@ -723,8 +724,10 @@ def filter_and_summarize_rule_based(
     target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
 ) -> list[dict]:
     """Gemini API를 사용할 수 없을 때 규칙·키워드 기반으로 신청형 수업을 6~8세 / 11~13세로 선별합니다."""
-    young_kw = ("6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "어린이", "동화", "가족", "생태")
-    older_kw = ("11세", "12세", "13세", "고학년", "초등 4", "초등 5", "초등 6", "중학생", "청소년", "코딩", "메이커", "과학", "로봇", "토론", "수련관")
+    young_only_kw = ("6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "초1", "초2", "동화", "인형극")
+    young_kw = young_only_kw + ("어린이", "초등", "가족", "생태")
+    older_only_kw = ("11세", "12세", "13세", "고학년", "초등 4", "초등 5", "초등 6", "초4", "초5", "초6", "중학생", "중등", "청소년", "수련관")
+    older_kw = older_only_kw + ("초등", "코딩", "메이커", "미디어", "과학", "로봇", "토론", "독서교실", "역사", "박물관", "생태", "특강")
     action_kw = ("수강", "강좌", "수업", "교실", "특강", "아카데미", "체험", "교육", "워크숍", "캠프", "모집", "접수", "신청", "예약")
     exclude_kw = NON_CLASS_EXCLUDE_KEYWORDS + (
         "성인",
@@ -756,12 +759,26 @@ def filter_and_summarize_rule_based(
         if fp and fp in seen_fp:
             continue
 
-        is_older = any(kw in raw for kw in older_kw) or item.get("category") == "청소년"
-        is_young = any(kw in raw for kw in young_kw)
+        is_older_only = any(kw in raw for kw in older_only_kw) or item.get("category") == "청소년"
+        is_young_only = any(kw in raw for kw in young_only_kw)
+        is_older = is_older_only or (any(kw in raw for kw in older_kw) and not is_young_only)
+        is_young = is_young_only or (any(kw in raw for kw in young_kw) and not is_older_only)
         if not is_young and not is_older:
             continue
 
-        track = "11~13세" if (is_older and not is_young) else "6~8세"
+        # 전학년 공통 수업은 두 트랙(6~8세, 11~13세) 중 적은 쪽에 균형 배분
+        if is_older and not is_young:
+            track = "11~13세"
+        elif is_young and not is_older:
+            track = "6~8세"
+        else:
+            if "11~13세" in target_tracks and (
+                "6~8세" not in target_tracks or len(by_track["11~13세"]) <= len(by_track["6~8세"])
+            ):
+                track = "11~13세"
+            else:
+                track = "6~8세"
+
         if track not in target_tracks or len(by_track[track]) >= 4:
             continue
 
@@ -984,7 +1001,7 @@ def format_briefing_messages(
     if not courses:
         msg = (
             f"📚 성남시 교육 브리핑 ({today_str})\n"
-            "오늘 새로 등록된 만 6세 이상 추천 강좌가 없습니다."
+            "오늘 새로 등록된 6~8세 / 11~13세 신규 추천 수업이 없습니다."
         )
         if refresh_token_rotated:
             msg += "\n⚠️ 카카오 Refresh Token 갱신 필요"
@@ -1365,6 +1382,11 @@ def parse_args() -> argparse.Namespace:
         help="카카오톡 발송 대상 (me: 나에게, friends: 친구에게, both: 나+친구 모두 / 미지정 시 KAKAO_SEND_MODE 환경변수 사용)",
     )
     parser.add_argument(
+        "--ignore-seen",
+        action="store_true",
+        help="seen_posts.json 중복 기록을 무시하고 현재 모집 중인 수업을 다시 전송 (테스트용)",
+    )
+    parser.add_argument(
         "--list-friends",
         action="store_true",
         help="현재 토큰으로 메시지 전송 가능한 카카오톡 친구 목록과 UUID 출력",
@@ -1443,8 +1465,11 @@ def main() -> int:
         print("[안내] Gemini API 미사용 모드 — 규칙·키워드 기반 필터링으로 동작합니다.")
 
     seen_list = load_seen_posts()
-    seen_set = set(seen_list)
-    print(f"[기록] 기존 안내 완료 강좌 수: {len(seen_set)}건")
+    seen_set = set() if args.ignore_seen else set(seen_list)
+    if args.ignore_seen:
+        print(f"[기록] --ignore-seen 적용 (기존 기록 {len(seen_list)}건 무시하고 전체 조회)")
+    else:
+        print(f"[기록] 기존 안내 완료 강좌 수: {len(seen_set)}건")
 
     # 1. 배움숲 및 성남시 공공기관(생태원·박물관·청소년재단·문화예술·도서관 전체) 병렬 수집
     baeumsoop_items, _ = scrape_baeumsoop(max_pages=2)
