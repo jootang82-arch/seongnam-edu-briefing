@@ -22,6 +22,16 @@ on:
         options:
           - "false"
           - "true"
+      send_to:
+        description: "발송 대상 (default: 나+친구 모두, me: 나만, friends: 친구만, both: 나+친구)"
+        required: false
+        default: "default"
+        type: choice
+        options:
+          - "default"
+          - "both"
+          - "me"
+          - "friends"
 
 permissions:
   contents: write
@@ -45,13 +55,19 @@ jobs:
           KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
           KAKAO_ACCESS_TOKEN: ${{ secrets.KAKAO_ACCESS_TOKEN }}
           KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
+          KAKAO_SEND_MODE: ${{ secrets.KAKAO_SEND_MODE || 'both' }}
+          KAKAO_FRIEND_UUIDS: ${{ secrets.KAKAO_FRIEND_UUIDS }}
+          KAKAO_FRIEND_NAMES: ${{ secrets.KAKAO_FRIEND_NAMES }}
           SEND_EMPTY_BRIEFING: ${{ inputs.send_empty || 'false' }}
         run: |
+          EXTRA_ARGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python agent.py --dry-run
-          else
-            python agent.py
+            EXTRA_ARGS="$EXTRA_ARGS --dry-run"
           fi
+          if [ -n "${{ inputs.send_to }}" ] && [ "${{ inputs.send_to }}" != "default" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --to ${{ inputs.send_to }}"
+          fi
+          python agent.py $EXTRA_ARGS
 
       - name: Commit updated seen_posts.json
         if: inputs.dry_run != 'true'

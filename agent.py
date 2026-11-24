@@ -49,6 +49,8 @@ GEMINI_ENDPOINT_TMPL = (
 )
 KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
 KAKAO_MEMO_SEND_URL = "https://kapi.kakao.com/v2/api/talk/memo/default/send"
+KAKAO_FRIENDS_LIST_URL = "https://kapi.kakao.com/v1/api/talk/friends"
+KAKAO_FRIENDS_SEND_URL = "https://kapi.kakao.com/v1/api/talk/friends/message/default/send"
 
 # 카카오톡 기본 텍스트 템플릿 최대 글자 수(200자) 안전 마진
 KAKAO_TEXT_MAX_LEN = 195
@@ -1119,18 +1121,15 @@ def refresh_kakao_access_token(
     return access_token, new_refresh_token
 
 
-def send_kakao_memo(
-    access_token: str,
+def _build_kakao_template_object(
     text: str,
     *,
     link_url: str = BAEUMSOOP_LIST_URL,
     button_title: str = "배움숲 바로가기",
-) -> None:
-    """카카오톡 '나와의 채팅'으로 텍스트 메시지를 전송합니다."""
+) -> dict:
     if len(text) > 200:
         text = text[:199] + "…"
-
-    template_object = {
+    return {
         "object_type": "text",
         "text": text,
         "link": {
@@ -1139,6 +1138,19 @@ def send_kakao_memo(
         },
         "button_title": button_title,
     }
+
+
+def send_kakao_memo(
+    access_token: str,
+    text: str,
+    *,
+    link_url: str = BAEUMSOOP_LIST_URL,
+    button_title: str = "배움숲 바로가기",
+) -> None:
+    """카카오톡 '나와의 채팅'으로 텍스트 메시지를 전송합니다."""
+    template_object = _build_kakao_template_object(
+        text, link_url=link_url, button_title=button_title
+    )
     data = urllib.parse.urlencode(
         {"template_object": json.dumps(template_object, ensure_ascii=False)}
     ).encode("utf-8")
@@ -1150,10 +1162,125 @@ def send_kakao_memo(
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = resp.read().decode("utf-8")
-            print(f"[카카오] 전송 성공: {body}")
+            print(f"[카카오-나에게] 전송 성공: {body}")
     except urllib.error.HTTPError as err:
         detail = err.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"카카오 메시지 전송 실패 HTTP {err.code}: {detail}") from err
+        raise RuntimeError(f"카카오 나에게 전송 실패 HTTP {err.code}: {detail}") from err
+
+
+def list_kakao_friends(access_token: str) -> list[dict]:
+    """메시지 전송 가능한 카카오톡 친구 목록(팀 멤버·동의 완료 친구)을 조회합니다."""
+    url = f"{KAKAO_FRIENDS_LIST_URL}?limit=100"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("Authorization", f"Bearer {access_token}")
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"카카오 친구 목록 조회 실패 HTTP {err.code}: {detail} "
+            "(동의항목 'friends' 활성화 및 scope=talk_message,friends 토큰 재발급 필요)"
+        ) from err
+
+    return result.get("elements") or []
+
+
+def resolve_friend_uuids(access_token: str) -> list[str]:
+    """환경변수(KAKAO_FRIEND_UUIDS / KAKAO_FRIEND_NAMES) 또는 동의된 친구 전체 UUID를 반환합니다."""
+    raw_uuids = os.getenv("KAKAO_FRIEND_UUIDS", "").strip()
+    if raw_uuids:
+        return [u.strip() for u in raw_uuids.split(",") if u.strip()]
+
+    friends = list_kakao_friends(access_token)
+    allowed = [f for f in friends if f.get("uuid") and f.get("allowed_msg", True) is not False]
+
+    raw_names = os.getenv("KAKAO_FRIEND_NAMES", "").strip()
+    if raw_names:
+        wanted = [n.strip() for n in raw_names.split(",") if n.strip()]
+        matched = [
+            f
+            for f in allowed
+            if any(w in str(f.get("profile_nickname", "")) for w in wanted)
+        ]
+        if not matched:
+            nicknames = [str(f.get("profile_nickname", "")) for f in allowed]
+            raise RuntimeError(
+                f"KAKAO_FRIEND_NAMES({raw_names})와 일치하는 친구를 찾지 못했습니다. "
+                f"조회된 친구: {nicknames}"
+            )
+        return [str(f["uuid"]) for f in matched]
+
+    if not allowed:
+        raise RuntimeError(
+            "전송 가능한 카카오톡 친구가 0명입니다. "
+            "받는 친구를 카카오 디벨로퍼스 '팀 관리'에 초대하고, "
+            "친구 계정으로 카카오 로그인 동의(friends, talk_message)를 완료해 주세요."
+        )
+
+    names = ", ".join(str(f.get("profile_nickname", "(이름없음)")) for f in allowed)
+    print(f"[카카오-친구] 수신 대상 {len(allowed)}명 자동 선택: {names}")
+    return [str(f["uuid"]) for f in allowed]
+
+
+def send_kakao_friends_message(
+    access_token: str,
+    receiver_uuids: list[str],
+    text: str,
+    *,
+    link_url: str = BAEUMSOOP_LIST_URL,
+    button_title: str = "배움숲 바로가기",
+) -> None:
+    """카카오톡 친구(최대 5명씩 분할)에게 텍스트 메시지를 전송합니다."""
+    template_object = _build_kakao_template_object(
+        text, link_url=link_url, button_title=button_title
+    )
+
+    for start in range(0, len(receiver_uuids), 5):
+        batch = receiver_uuids[start : start + 5]
+        data = urllib.parse.urlencode(
+            {
+                "receiver_uuids": json.dumps(batch, ensure_ascii=False),
+                "template_object": json.dumps(template_object, ensure_ascii=False),
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(KAKAO_FRIENDS_SEND_URL, data=data, method="POST")
+        req.add_header("Authorization", f"Bearer {access_token}")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                body = resp.read().decode("utf-8")
+                print(f"[카카오-친구] 전송 성공({len(batch)}명): {body}")
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"카카오 친구 전송 실패 HTTP {err.code}: {detail}") from err
+
+
+def dispatch_kakao_message(
+    access_token: str,
+    send_mode: str,
+    friend_uuids: list[str],
+    text: str,
+    *,
+    link_url: str = BAEUMSOOP_LIST_URL,
+    button_title: str = "배움숲 바로가기",
+) -> None:
+    """send_mode('me' | 'friends' | 'both')에 따라 나에게/친구에게 메시지를 전송합니다."""
+    if send_mode in ("me", "both"):
+        send_kakao_memo(
+            access_token, text, link_url=link_url, button_title=button_title
+        )
+    if send_mode in ("friends", "both"):
+        send_kakao_friends_message(
+            access_token,
+            friend_uuids,
+            text,
+            link_url=link_url,
+            button_title=button_title,
+        )
 
 
 def resolve_kakao_token() -> tuple[str, bool]:
@@ -1220,6 +1347,17 @@ def parse_args() -> argparse.Namespace:
         default="all",
         help="검색할 연령 트랙 선택 (all: 6~8세 + 11~13세, 6: 6~8세만, 11: 11~13세만)",
     )
+    parser.add_argument(
+        "--to",
+        choices=("me", "friends", "both"),
+        default=None,
+        help="카카오톡 발송 대상 (me: 나에게, friends: 친구에게, both: 나+친구 모두 / 미지정 시 KAKAO_SEND_MODE 환경변수 사용)",
+    )
+    parser.add_argument(
+        "--list-friends",
+        action="store_true",
+        help="현재 토큰으로 메시지 전송 가능한 카카오톡 친구 목록과 UUID 출력",
+    )
     return parser.parse_args()
 
 
@@ -1227,22 +1365,63 @@ def main() -> int:
     args = parse_args()
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
+    send_mode = (args.to or os.getenv("KAKAO_SEND_MODE", "both")).strip().lower()
+    if send_mode not in ("me", "friends", "both"):
+        send_mode = "both"
+
     target_tracks = (
         ("6~8세",)
         if args.age == "6"
         else (("11~13세",) if args.age == "11" else ("6~8세", "11~13세"))
     )
     print(
-        f"=== 성남시 교육 브리핑 에이전트 시작 ({now_kst.strftime('%Y-%m-%d %H:%M KST')} | 트랙: {', '.join(target_tracks)}) ==="
+        f"=== 성남시 교육 브리핑 에이전트 시작 ({now_kst.strftime('%Y-%m-%d %H:%M KST')} | 트랙: {', '.join(target_tracks)} | 대상: {send_mode}) ==="
     )
+
+    if args.list_friends:
+        access_token, _ = resolve_kakao_token()
+        try:
+            scope_req = urllib.request.Request(
+                "https://kapi.kakao.com/v2/user/scopes", method="GET"
+            )
+            scope_req.add_header("Authorization", f"Bearer {access_token}")
+            with urllib.request.urlopen(scope_req, timeout=15) as resp:
+                scope_data = json.loads(resp.read().decode("utf-8"))
+            scopes_summary = ", ".join(
+                f"{s.get('id')}={'동의' if s.get('agreed') else '미동의'}"
+                for s in (scope_data.get("scopes") or [])
+                if s.get("id") in ("profile_nickname", "friends", "talk_message")
+            )
+            print(f"[카카오-내 권한] {scopes_summary or scope_data}")
+        except Exception as exc:
+            print(f"[참고] 권한 조회 실패: {exc}")
+
+        friends = list_kakao_friends(access_token)
+        print(f"[카카오-친구] 조회된 친구 총 {len(friends)}명:")
+        for idx, f in enumerate(friends, start=1):
+            print(
+                f"  {idx}. 닉네임={f.get('profile_nickname')} | "
+                f"uuid={f.get('uuid')} | 메시지허용={f.get('allowed_msg', True)}"
+            )
+        if not friends:
+            print(
+                "  (조회된 친구가 없습니다. 친구를 카카오 디벨로퍼스 팀 멤버로 추가하고, "
+                "친구 계정으로 로그인 동의(friends, talk_message)를 완료해 주세요.)"
+            )
+        return 0
 
     if args.test_kakao:
         access_token, rotated = resolve_kakao_token()
+        friend_uuids = (
+            resolve_friend_uuids(access_token)
+            if send_mode in ("friends", "both")
+            else []
+        )
         test_msg = (
             f"✅ 성남시 교육 브리핑 연동 테스트 성공 ({today_str})\n"
-            "토큰 자동 갱신 및 나와의 채팅 발송이 정상 동작합니다."
+            f"발송 대상({send_mode}) 및 토큰 자동 갱신이 정상 동작합니다."
         )
-        send_kakao_memo(access_token, test_msg)
+        dispatch_kakao_message(access_token, send_mode, friend_uuids, test_msg)
         if rotated:
             print("[참고] 새 Refresh Token이 발급되었습니다.")
         return 0
@@ -1359,15 +1538,22 @@ def main() -> int:
         return 0
 
     access_token, rotated = resolve_kakao_token()
+    friend_uuids = (
+        resolve_friend_uuids(access_token)
+        if send_mode in ("friends", "both")
+        else []
+    )
     messages = format_briefing_messages(
         final_courses, today_str, refresh_token_rotated=rotated
     )
 
     for i, item in enumerate(messages, start=1):
         txt = item["text"]
-        print(f"[발송] 메시지 {i}/{len(messages)} ({len(txt)}자) 전송 중...")
-        send_kakao_memo(
+        print(f"[발송] 메시지 {i}/{len(messages)} ({len(txt)}자, 대상={send_mode}) 전송 중...")
+        dispatch_kakao_message(
             access_token,
+            send_mode,
+            friend_uuids,
             txt,
             link_url=item["url"],
             button_title=item["button_title"],
