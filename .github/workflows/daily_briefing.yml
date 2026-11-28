@@ -68,6 +68,7 @@ jobs:
           KAKAO_FRIEND_UUIDS: ${{ secrets.KAKAO_FRIEND_UUIDS }}
           KAKAO_FRIEND_NAMES: ${{ secrets.KAKAO_FRIEND_NAMES }}
           SEND_EMPTY_BRIEFING: ${{ inputs.send_empty || 'true' }}
+          WEB_BRIEFING_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
           EXTRA_ARGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then
@@ -81,15 +82,15 @@ jobs:
           fi
           python agent.py $EXTRA_ARGS
 
-      - name: Commit updated seen_posts.json
+      - name: Commit updated seen_posts.json and docs
         if: inputs.dry_run != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet seen_posts.json; then
-            git add seen_posts.json
-            git commit -m "chore: update seen_posts.json [skip ci]"
+          git add seen_posts.json docs/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update briefing data and webpage [skip ci]"
             git push
           else
-            echo "seen_posts.json 변경 없음 — 커밋 생략"
+            echo "seen_posts.json 및 docs 변경 없음 — 커밋 생략"
           fi

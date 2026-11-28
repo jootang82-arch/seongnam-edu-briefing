@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>성남시 공공 교육·체험 데일리 브리핑</title>
+  <meta name="description" content="성남시 6~8세, 11~13세 사전 신청 가능 공공 교육·체험 수업 매일 자동 브리핑 (2026-11-28)" />
+  <meta property="og:title" content="성남시 공공 교육·체험 데일리 브리핑" />
+  <meta property="og:description" content="6~8세(4건) · 11~13세(4건) 현재 신청 가능한 공공 수업 (2026-11-28 업데이트)" />
+  <meta property="og:type" content="website" />
+  <style>
+    :root {
+      --bg: #f6f8fc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --young-bg: #fef3c7;
+      --young-fg: #92400e;
+      --older-bg: #e0e7ff;
+      --older-fg: #3730a3;
+      --new-bg: #dcfce7;
+      --new-fg: #166534;
+      --radius: 16px;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 20px 16px 56px;
+    }
+    .hero {
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #0284c7 100%);
+      color: #ffffff;
+      border-radius: 22px;
+      padding: 24px 22px;
+      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.22);
+    }
+    .hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(1.3rem, 3.8vw, 1.75rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .hero p {
+      margin: 6px 0 0;
+      font-size: 0.92rem;
+      color: rgba(255, 255, 255, 0.9);
+    }
+    .share-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: background 0.15s ease;
+    }
+    .share-btn:hover { background: rgba(255, 255, 255, 0.26); }
+    .meta-row {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .stat {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 10px 12px;
+      text-align: center;
+    }
+    .stat .val {
+      display: block;
+      font-size: 1.2rem;
+      font-weight: 800;
+    }
+    .stat .lbl {
+      font-size: 0.76rem;
+      color: rgba(255, 255, 255, 0.86);
+    }
+    .updated-badge {
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: rgba(255, 255, 255, 0.88);
+    }
+    .controls {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(246, 248, 252, 0.92);
+      backdrop-filter: blur(8px);
+      padding: 14px 0 12px;
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tab {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab.active {
+      background: var(--text);
+      border-color: var(--text);
+      color: #ffffff;
+    }
+    .search-box {
+      flex: 1 1 220px;
+      max-width: 320px;
+    }
+    .search-box input {
+      width: 100%;
+      padding: 9px 14px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      font-size: 0.88rem;
+      color: var(--text);
+      outline: none;
+    }
+    .search-box input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 14px;
+      margin-top: 6px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+    }
+    .badge-young { background: var(--young-bg); color: var(--young-fg); }
+    .badge-older { background: var(--older-bg); color: var(--older-fg); }
+    .badge-new { background: var(--new-bg); color: var(--new-fg); }
+    .badge-inst {
+      background: var(--surface-soft);
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 1.03rem;
+      font-weight: 800;
+      line-height: 1.4;
+      color: var(--text);
+      word-break: keep-all;
+    }
+    .card-meta {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.86rem;
+      color: var(--text-muted);
+    }
+    .card-meta strong {
+      color: var(--text);
+      font-weight: 700;
+      margin-right: 4px;
+    }
+    .card-footer {
+      margin-top: auto;
+      padding-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-top: 1px solid var(--surface-soft);
+    }
+    .seen-date {
+      font-size: 0.75rem;
+      color: #64748b;
+    }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 9px 14px;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 700;
+      transition: background 0.15s ease;
+    }
+    .cta:hover { background: var(--primary-hover); }
+    .empty {
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--text-muted);
+      margin-top: 12px;
+    }
+    .empty button {
+      margin-top: 12px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    footer {
+      margin-top: 32px;
+      text-align: center;
+      font-size: 0.78rem;
+      color: #64748b;
+      line-height: 1.7;
+    }
+    @media (max-width: 600px) {
+      .meta-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .search-box { max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <h1>📚 성남시 공공 교육·체험 브리핑</h1>
+          <p>6~8세 · 11~13세 사전 신청 가능한 공공 수업을 매일 자동으로 모아 정리합니다.</p>
+        </div>
+        <button class="share-btn" id="shareBtn" type="button">🔗 페이지 공유</button>
+      </div>
+      <div class="meta-row">
+        <div class="stat"><span class="val">8건</span><span class="lbl">현재 신청 가능</span></div>
+        <div class="stat"><span class="val">8건</span><span class="lbl">오늘 신규</span></div>
+        <div class="stat"><span class="val">4건</span><span class="lbl">🐣 6~8세</span></div>
+        <div class="stat"><span class="val">4건</span><span class="lbl">🚀 11~13세</span></div>
+      </div>
+      <div class="updated-badge">🕒 최종 업데이트: 2026-11-28 15:55 KST (신청기간 만료 항목 자동 제외)</div>
+    </header>
+
+    <section class="controls" aria-label="필터 및 검색">
+      <div class="tabs" id="filterTabs">
+        <button class="tab active" type="button" data-filter="all">전체 (8)</button>
+        <button class="tab" type="button" data-filter="today">✨ 오늘 신규 (8)</button>
+        <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 (4)</button>
+        <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 (4)</button>
+      </div>
+      <div class="search-box">
+        <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 도서관, 생태, 코딩)" />
+      </div>
+    </section>
+
+    <main id="courseList" class="grid" aria-live="polite"></main>
+    <div id="emptyState" class="empty" hidden>
+      <div id="emptyMsg">조건에 맞는 수업이 없습니다.</div>
+      <button id="resetBtn" type="button">필터 초기화</button>
+    </div>
+
+    <footer>
+      수집 대상: 성남시 배움숲 · 시립도서관(어린이도서관 포함) · 판교/맹산환경생태학습원 · 성남시 박물관 · 성남시청소년청년재단 · 성남문화예술교육센터 · 성남아트센터<br />
+      ※ 선착순 조기 마감이나 일정 변경이 있을 수 있으니 신청 전 기관 홈페이지에서 최종 내용을 확인해 주세요.
+    </footer>
+  </div>
+
+  <script id="briefing-data" type="application/json">{"updated_at": "2026-11-28 15:55 KST", "updated_date": "2026-11-28", "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/", "total_count": 8, "today_new_count": 8, "count_6_8": 4, "count_11_13": 4, "courses": [{"id": "course:1508f38f5610", "age_group": "6~8세", "title": "체험 디지털어린이체험실 자율주행체험실", "institution": "성남시 박물관", "target": "6~8세 수준", "period": "홈페이지 확인", "summary": "", "url": "https://museum.seongnam.go.kr/shm/contents/shm-exhibition01.do", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "snlib:211038", "age_group": "6~8세", "title": "2026년 판교어린이도서관 어린이 공연 <겨울왕국의 크리스마스> 모집 안내", "institution": "판교어린이도서관", "target": "6~8세 수준", "period": "2026. 11. 24.(수) 10:00 ~ 마감 시", "summary": "", "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211038", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "snlib:211020", "age_group": "6~8세", "title": "2026년 판교어린이도서관 겨울 미디어교실 수강생 모집 안내", "institution": "판교어린이도서관", "target": "6~8세 수준", "period": "2026. 11.17.(화) 10시 ~ 마감 시", "summary": "", "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211020", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "snlib:210487", "age_group": "6~8세", "title": "2026년 하반기 우리집 북클럽(가족독서토론) 모집 안내", "institution": "성남시 분당도서관", "target": "6~8세 수준", "period": "2026. 10. 13. (화) 10:00 ~ 마감시까지", "summary": "", "url": "https://www.snlib.go.kr/bd/20001/bbsPostDetail.do?postIdx=210487", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "snlib:211283", "age_group": "11~13세", "title": "2026년 중원어린이도서관 우주과학특강 안내", "institution": "중원어린이도서관", "target": "11~13세 수준", "period": "2026. 12. 2.(수) 10:00 ~ 선착순", "summary": "", "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211283", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "course:35bc4e72fa90", "age_group": "11~13세", "title": "성남미디어센터 크리에이터 양성 [AI특강] 생성형 AI 다음의 기술, 월드 모델 ~ 오…", "institution": "성남아트센터 교육신청", "target": "11~13세 수준", "period": "2026-11-16 00:00 ~ 2026-12-07 23:00 관심항목 추가 대", "summary": "", "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=3000202&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "course:887f09fa212b", "age_group": "11~13세", "title": "성남미디어센터 정규강좌 VR로 만드는 2027 새해 영상 카드 ~ 2026-12-08 …", "institution": "성남아트센터 교육신청", "target": "11~13세 수준", "period": "2026-11-17 00:00 ~ 2026-12-01 23:59 관심항목 추가 수", "summary": "", "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=2012180&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09", "first_seen": "2026-11-28", "is_new_today": true}, {"id": "snlib:210986", "age_group": "11~13세", "title": "중앙도서관 생성형 AI 실무 활용 특강 수강생 모집 안내", "institution": "성남시 중앙도서관", "target": "11~13세 수준", "period": "2026. 11. 11.(수) 10:00 ~ 마감 시 - 모집인원 : 15명 -", "summary": "", "url": "https://www.snlib.go.kr/ct/20001/bbsPostDetail.do?postIdx=210986", "first_seen": "2026-11-28", "is_new_today": true}]}</script>
+  <script>
+    (function () {
+      const payload = JSON.parse(document.getElementById("briefing-data").textContent || "{}");
+      const courses = Array.isArray(payload.courses) ? payload.courses : [];
+      const updatedDate = payload.updated_date || "";
+      let activeFilter = "all";
+      let searchQuery = "";
+
+      const listEl = document.getElementById("courseList");
+      const emptyEl = document.getElementById("emptyState");
+      const emptyMsg = document.getElementById("emptyMsg");
+      const searchInput = document.getElementById("searchInput");
+      const tabs = Array.from(document.querySelectorAll("#filterTabs .tab"));
+
+      function esc(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function safeUrl(url) {
+        const u = String(url || "").trim();
+        return /^https?:\/\//i.test(u) ? u : "https://sugang.seongnam.go.kr/ilms/learning/learningList.do";
+      }
+
+      function render() {
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = courses.filter((c) => {
+          if (activeFilter === "today" && !c.is_new_today) return false;
+          if ((activeFilter === "6~8세" || activeFilter === "11~13세") && c.age_group !== activeFilter) return false;
+          if (q) {
+            const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group]
+              .join(" ")
+              .toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        if (!filtered.length) {
+          listEl.innerHTML = "";
+          emptyEl.hidden = false;
+          emptyMsg.textContent =
+            activeFilter === "today" && !q
+              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '전체' 탭에서 현재 신청 가능한 최근 수업을 확인해 보세요."
+              : "조건에 맞는 수업이 없습니다.";
+          return;
+        }
+
+        emptyEl.hidden = true;
+        listEl.innerHTML = filtered
+          .map((c) => {
+            const isYoung = c.age_group === "6~8세";
+            const trackBadge = isYoung
+              ? '<span class="badge badge-young">🐣 6~8세</span>'
+              : '<span class="badge badge-older">🚀 11~13세</span>';
+            const newBadge = c.is_new_today
+              ? '<span class="badge badge-new">NEW 오늘</span>'
+              : "";
+            const instBadge = c.institution
+              ? '<span class="badge badge-inst">' + esc(c.institution) + "</span>"
+              : "";
+            const metaRows = [];
+            if (c.target) metaRows.push("<li><strong>대상</strong>" + esc(c.target) + "</li>");
+            if (c.period && c.period !== "홈페이지 확인") {
+              metaRows.push("<li><strong>일정</strong>" + esc(c.period) + "</li>");
+            }
+            if (c.summary) metaRows.push("<li><strong>내용</strong>" + esc(c.summary) + "</li>");
+            const seenLabel = c.first_seen ? "수집일 " + esc(c.first_seen) : "";
+
+            return (
+              '<article class="card">' +
+                '<div class="badges">' + trackBadge + newBadge + instBadge + "</div>" +
+                '<h2 class="card-title">' + esc(c.title) + "</h2>" +
+                '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
+                '<div class="card-footer">' +
+                  '<span class="seen-date">' + seenLabel + "</span>" +
+                  '<a class="cta" href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener noreferrer">신청 바로가기 →</a>' +
+                "</div>" +
+              "</article>"
+            );
+          })
+          .join("");
+      }
+
+      tabs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeFilter = btn.dataset.filter || "all";
+          tabs.forEach((t) => t.classList.toggle("active", t === btn));
+          render();
+        });
+      });
+
+      searchInput.addEventListener("input", (e) => {
+        searchQuery = e.target.value || "";
+        render();
+      });
+
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        activeFilter = "all";
+        searchQuery = "";
+        searchInput.value = "";
+        tabs.forEach((t) => t.classList.toggle("active", t.dataset.filter === "all"));
+        render();
+      });
+
+      const shareBtn = document.getElementById("shareBtn");
+      shareBtn.addEventListener("click", async () => {
+        const url = window.location.href;
+        try {
+          if (navigator.share) {
+            await navigator.share({
+              title: "성남시 공공 교육·체험 브리핑",
+              text: "6~8세 · 11~13세 성남시 공공 교육·체험 수업 모음",
+              url: url,
+            });
+            return;
+          }
+        } catch (_) {}
+        try {
+          await navigator.clipboard.writeText(url);
+          const orig = shareBtn.textContent;
+          shareBtn.textContent = "✅ 링크 복사됨!";
+          setTimeout(() => { shareBtn.textContent = orig; }, 1800);
+        } catch (_) {
+          window.prompt("아래 링크를 복사해서 공유하세요:", url);
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

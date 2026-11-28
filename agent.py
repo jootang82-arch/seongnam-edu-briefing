@@ -14,6 +14,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+import html as html_lib
 from html.parser import HTMLParser
 import json
 import os
@@ -35,7 +36,13 @@ if hasattr(sys.stderr, "reconfigure"):
 KST = timezone(timedelta(hours=9))
 BASE_DIR = Path(__file__).resolve().parent
 SEEN_POSTS_PATH = BASE_DIR / "seen_posts.json"
+DOCS_DIR = BASE_DIR / "docs"
+WEB_DATA_PATH = DOCS_DIR / "courses.json"
+WEB_HTML_PATH = DOCS_DIR / "index.html"
 MAX_SEEN_POSTS = 1000
+MAX_WEB_ARCHIVE_DAYS = 45
+MAX_WEB_COURSES = 80
+DEFAULT_WEB_BRIEFING_URL = "https://jootang82-arch.github.io/seongnam-edu-briefing/"
 
 BAEUMSOOP_LIST_URL = "https://sugang.seongnam.go.kr/ilms/learning/learningList.do"
 BAEUMSOOP_DETAIL_URL = (
@@ -1313,6 +1320,622 @@ def save_seen_posts(seen_list: list[str]) -> None:
     )
 
 
+def get_web_briefing_url() -> str:
+    return os.getenv("WEB_BRIEFING_URL", DEFAULT_WEB_BRIEFING_URL).strip() or DEFAULT_WEB_BRIEFING_URL
+
+
+def load_web_archive() -> list[dict]:
+    if not WEB_DATA_PATH.exists():
+        return []
+    try:
+        data = json.loads(WEB_DATA_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("courses"), list):
+            return [item for item in data["courses"] if isinstance(item, dict)]
+    except Exception as exc:
+        print(f"[경고] docs/courses.json 읽기 실패({exc}) — 새로 생성합니다.")
+    return []
+
+
+def _render_web_briefing_html(payload: dict) -> str:
+    """GitHub Pages 공유용 모바일·PC 반응형 정적 웹페이지(docs/index.html)를 생성합니다."""
+    updated_at = html_lib.escape(str(payload.get("updated_at", "")))
+    updated_date = html_lib.escape(str(payload.get("updated_date", "")))
+    total_count = int(payload.get("total_count", 0))
+    today_new_count = int(payload.get("today_new_count", 0))
+    count_6 = int(payload.get("count_6_8", 0))
+    count_11 = int(payload.get("count_11_13", 0))
+    # </script> 태그가 JSON 내부에 포함되더라도 스크립트 블록이 깨지지 않도록 안전 이스케이프
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>성남시 공공 교육·체험 데일리 브리핑</title>
+  <meta name="description" content="성남시 6~8세, 11~13세 사전 신청 가능 공공 교육·체험 수업 매일 자동 브리핑 ({updated_date})" />
+  <meta property="og:title" content="성남시 공공 교육·체험 데일리 브리핑" />
+  <meta property="og:description" content="6~8세({count_6}건) · 11~13세({count_11}건) 현재 신청 가능한 공공 수업 ({updated_date} 업데이트)" />
+  <meta property="og:type" content="website" />
+  <style>
+    :root {{
+      --bg: #f6f8fc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --young-bg: #fef3c7;
+      --young-fg: #92400e;
+      --older-bg: #e0e7ff;
+      --older-fg: #3730a3;
+      --new-bg: #dcfce7;
+      --new-fg: #166534;
+      --radius: 16px;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }}
+    .wrap {{
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 20px 16px 56px;
+    }}
+    .hero {{
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #0284c7 100%);
+      color: #ffffff;
+      border-radius: 22px;
+      padding: 24px 22px;
+      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.22);
+    }}
+    .hero-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }}
+    .hero h1 {{
+      margin: 0;
+      font-size: clamp(1.3rem, 3.8vw, 1.75rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }}
+    .hero p {{
+      margin: 6px 0 0;
+      font-size: 0.92rem;
+      color: rgba(255, 255, 255, 0.9);
+    }}
+    .share-btn {{
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: background 0.15s ease;
+    }}
+    .share-btn:hover {{ background: rgba(255, 255, 255, 0.26); }}
+    .meta-row {{
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }}
+    .stat {{
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 10px 12px;
+      text-align: center;
+    }}
+    .stat .val {{
+      display: block;
+      font-size: 1.2rem;
+      font-weight: 800;
+    }}
+    .stat .lbl {{
+      font-size: 0.76rem;
+      color: rgba(255, 255, 255, 0.86);
+    }}
+    .updated-badge {{
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: rgba(255, 255, 255, 0.88);
+    }}
+    .controls {{
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(246, 248, 252, 0.92);
+      backdrop-filter: blur(8px);
+      padding: 14px 0 12px;
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }}
+    .tabs {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }}
+    .tab {{
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }}
+    .tab.active {{
+      background: var(--text);
+      border-color: var(--text);
+      color: #ffffff;
+    }}
+    .search-box {{
+      flex: 1 1 220px;
+      max-width: 320px;
+    }}
+    .search-box input {{
+      width: 100%;
+      padding: 9px 14px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      font-size: 0.88rem;
+      color: var(--text);
+      outline: none;
+    }}
+    .search-box input:focus {{
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }}
+    .grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 14px;
+      margin-top: 6px;
+    }}
+    .card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }}
+    .badges {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }}
+    .badge {{
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+    }}
+    .badge-young {{ background: var(--young-bg); color: var(--young-fg); }}
+    .badge-older {{ background: var(--older-bg); color: var(--older-fg); }}
+    .badge-new {{ background: var(--new-bg); color: var(--new-fg); }}
+    .badge-inst {{
+      background: var(--surface-soft);
+      color: var(--text-muted);
+      font-weight: 600;
+    }}
+    .card-title {{
+      margin: 0;
+      font-size: 1.03rem;
+      font-weight: 800;
+      line-height: 1.4;
+      color: var(--text);
+      word-break: keep-all;
+    }}
+    .card-meta {{
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.86rem;
+      color: var(--text-muted);
+    }}
+    .card-meta strong {{
+      color: var(--text);
+      font-weight: 700;
+      margin-right: 4px;
+    }}
+    .card-footer {{
+      margin-top: auto;
+      padding-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-top: 1px solid var(--surface-soft);
+    }}
+    .seen-date {{
+      font-size: 0.75rem;
+      color: #64748b;
+    }}
+    .cta {{
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 9px 14px;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 700;
+      transition: background 0.15s ease;
+    }}
+    .cta:hover {{ background: var(--primary-hover); }}
+    .empty {{
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--text-muted);
+      margin-top: 12px;
+    }}
+    .empty button {{
+      margin-top: 12px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text);
+      font-weight: 700;
+      cursor: pointer;
+    }}
+    footer {{
+      margin-top: 32px;
+      text-align: center;
+      font-size: 0.78rem;
+      color: #64748b;
+      line-height: 1.7;
+    }}
+    @media (max-width: 600px) {{
+      .meta-row {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+      .search-box {{ max-width: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <h1>📚 성남시 공공 교육·체험 브리핑</h1>
+          <p>6~8세 · 11~13세 사전 신청 가능한 공공 수업을 매일 자동으로 모아 정리합니다.</p>
+        </div>
+        <button class="share-btn" id="shareBtn" type="button">🔗 페이지 공유</button>
+      </div>
+      <div class="meta-row">
+        <div class="stat"><span class="val">{total_count}건</span><span class="lbl">현재 신청 가능</span></div>
+        <div class="stat"><span class="val">{today_new_count}건</span><span class="lbl">오늘 신규</span></div>
+        <div class="stat"><span class="val">{count_6}건</span><span class="lbl">🐣 6~8세</span></div>
+        <div class="stat"><span class="val">{count_11}건</span><span class="lbl">🚀 11~13세</span></div>
+      </div>
+      <div class="updated-badge">🕒 최종 업데이트: {updated_at} (신청기간 만료 항목 자동 제외)</div>
+    </header>
+
+    <section class="controls" aria-label="필터 및 검색">
+      <div class="tabs" id="filterTabs">
+        <button class="tab active" type="button" data-filter="all">전체 ({total_count})</button>
+        <button class="tab" type="button" data-filter="today">✨ 오늘 신규 ({today_new_count})</button>
+        <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 ({count_6})</button>
+        <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 ({count_11})</button>
+      </div>
+      <div class="search-box">
+        <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 도서관, 생태, 코딩)" />
+      </div>
+    </section>
+
+    <main id="courseList" class="grid" aria-live="polite"></main>
+    <div id="emptyState" class="empty" hidden>
+      <div id="emptyMsg">조건에 맞는 수업이 없습니다.</div>
+      <button id="resetBtn" type="button">필터 초기화</button>
+    </div>
+
+    <footer>
+      수집 대상: 성남시 배움숲 · 시립도서관(어린이도서관 포함) · 판교/맹산환경생태학습원 · 성남시 박물관 · 성남시청소년청년재단 · 성남문화예술교육센터 · 성남아트센터<br />
+      ※ 선착순 조기 마감이나 일정 변경이 있을 수 있으니 신청 전 기관 홈페이지에서 최종 내용을 확인해 주세요.
+    </footer>
+  </div>
+
+  <script id="briefing-data" type="application/json">{safe_json}</script>
+  <script>
+    (function () {{
+      const payload = JSON.parse(document.getElementById("briefing-data").textContent || "{{}}");
+      const courses = Array.isArray(payload.courses) ? payload.courses : [];
+      const updatedDate = payload.updated_date || "";
+      let activeFilter = "all";
+      let searchQuery = "";
+
+      const listEl = document.getElementById("courseList");
+      const emptyEl = document.getElementById("emptyState");
+      const emptyMsg = document.getElementById("emptyMsg");
+      const searchInput = document.getElementById("searchInput");
+      const tabs = Array.from(document.querySelectorAll("#filterTabs .tab"));
+
+      function esc(str) {{
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }}
+
+      function safeUrl(url) {{
+        const u = String(url || "").trim();
+        return /^https?:\\/\\//i.test(u) ? u : "{BAEUMSOOP_LIST_URL}";
+      }}
+
+      function render() {{
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = courses.filter((c) => {{
+          if (activeFilter === "today" && !c.is_new_today) return false;
+          if ((activeFilter === "6~8세" || activeFilter === "11~13세") && c.age_group !== activeFilter) return false;
+          if (q) {{
+            const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group]
+              .join(" ")
+              .toLowerCase();
+            if (!hay.includes(q)) return false;
+          }}
+          return true;
+        }});
+
+        if (!filtered.length) {{
+          listEl.innerHTML = "";
+          emptyEl.hidden = false;
+          emptyMsg.textContent =
+            activeFilter === "today" && !q
+              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '전체' 탭에서 현재 신청 가능한 최근 수업을 확인해 보세요."
+              : "조건에 맞는 수업이 없습니다.";
+          return;
+        }}
+
+        emptyEl.hidden = true;
+        listEl.innerHTML = filtered
+          .map((c) => {{
+            const isYoung = c.age_group === "6~8세";
+            const trackBadge = isYoung
+              ? '<span class="badge badge-young">🐣 6~8세</span>'
+              : '<span class="badge badge-older">🚀 11~13세</span>';
+            const newBadge = c.is_new_today
+              ? '<span class="badge badge-new">NEW 오늘</span>'
+              : "";
+            const instBadge = c.institution
+              ? '<span class="badge badge-inst">' + esc(c.institution) + "</span>"
+              : "";
+            const metaRows = [];
+            if (c.target) metaRows.push("<li><strong>대상</strong>" + esc(c.target) + "</li>");
+            if (c.period && c.period !== "홈페이지 확인") {{
+              metaRows.push("<li><strong>일정</strong>" + esc(c.period) + "</li>");
+            }}
+            if (c.summary) metaRows.push("<li><strong>내용</strong>" + esc(c.summary) + "</li>");
+            const seenLabel = c.first_seen ? "수집일 " + esc(c.first_seen) : "";
+
+            return (
+              '<article class="card">' +
+                '<div class="badges">' + trackBadge + newBadge + instBadge + "</div>" +
+                '<h2 class="card-title">' + esc(c.title) + "</h2>" +
+                '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
+                '<div class="card-footer">' +
+                  '<span class="seen-date">' + seenLabel + "</span>" +
+                  '<a class="cta" href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener noreferrer">신청 바로가기 →</a>' +
+                "</div>" +
+              "</article>"
+            );
+          }})
+          .join("");
+      }}
+
+      tabs.forEach((btn) => {{
+        btn.addEventListener("click", () => {{
+          activeFilter = btn.dataset.filter || "all";
+          tabs.forEach((t) => t.classList.toggle("active", t === btn));
+          render();
+        }});
+      }});
+
+      searchInput.addEventListener("input", (e) => {{
+        searchQuery = e.target.value || "";
+        render();
+      }});
+
+      document.getElementById("resetBtn").addEventListener("click", () => {{
+        activeFilter = "all";
+        searchQuery = "";
+        searchInput.value = "";
+        tabs.forEach((t) => t.classList.toggle("active", t.dataset.filter === "all"));
+        render();
+      }});
+
+      const shareBtn = document.getElementById("shareBtn");
+      shareBtn.addEventListener("click", async () => {{
+        const url = window.location.href;
+        try {{
+          if (navigator.share) {{
+            await navigator.share({{
+              title: "성남시 공공 교육·체험 브리핑",
+              text: "6~8세 · 11~13세 성남시 공공 교육·체험 수업 모음",
+              url: url,
+            }});
+            return;
+          }}
+        }} catch (_) {{}}
+        try {{
+          await navigator.clipboard.writeText(url);
+          const orig = shareBtn.textContent;
+          shareBtn.textContent = "✅ 링크 복사됨!";
+          setTimeout(() => {{ shareBtn.textContent = orig; }}, 1800);
+        }} catch (_) {{
+          window.prompt("아래 링크를 복사해서 공유하세요:", url);
+        }}
+      }});
+
+      render();
+    }})();
+  </script>
+</body>
+</html>
+"""
+
+
+def update_web_briefing(
+    new_courses: list[dict],
+    now_kst: datetime,
+) -> dict:
+    """오늘 신규 강좌와 기존 신청 가능 강좌를 합쳐 docs/courses.json 및 docs/index.html을 갱신합니다."""
+    today = now_kst.date()
+    today_str = today.strftime("%Y-%m-%d")
+    updated_at_str = now_kst.strftime("%Y-%m-%d %H:%M KST")
+
+    existing = load_web_archive()
+    merged: list[dict] = []
+    seen_ids: set[str] = set()
+    seen_urls: set[str] = set()
+    seen_fps: set[str] = set()
+
+    def _add_course(raw_c: dict, *, is_new_today: bool) -> None:
+        title = _normalize_ws(str(raw_c.get("title", "")))
+        if not title:
+            return
+        if any(ex in title for ex in NON_CLASS_EXCLUDE_KEYWORDS):
+            return
+        url = _normalize_ws(str(raw_c.get("url", "")))
+        if not url.startswith(("http://", "https://")):
+            url = BAEUMSOOP_LIST_URL
+        if not _is_valid_post_url(url):
+            return
+        grp = _normalize_age_group(
+            str(raw_c.get("age_group", "")), str(raw_c.get("target", ""))
+        )
+        cid = _normalize_ws(str(raw_c.get("id", ""))) or _make_course_id(
+            title, str(raw_c.get("institution", "")), url
+        )
+        fp = _title_fingerprint(title)
+        if (
+            cid in seen_ids
+            or (url != BAEUMSOOP_LIST_URL and url in seen_urls)
+            or (fp and fp in seen_fps)
+        ):
+            return
+
+        period = _normalize_ws(str(raw_c.get("period", "")))
+        summary = _normalize_ws(str(raw_c.get("summary", "")))
+        if summary and _title_fingerprint(summary) == fp:
+            summary = ""
+
+        # 기존 아카이브 항목은 기간 만료·노후(45일 초과) 여부 재검증
+        first_seen = _normalize_ws(str(raw_c.get("first_seen", ""))) or today_str
+        if not is_new_today:
+            period_for_check = "" if period.startswith("공고 ") else period
+            combined = " | ".join(p for p in (title, period_for_check, summary) if p)
+            expired, _ = _is_course_text_expired(combined, today)
+            if expired:
+                return
+            try:
+                seen_dt = date.fromisoformat(first_seen)
+                if (today - seen_dt).days > MAX_WEB_ARCHIVE_DAYS:
+                    return
+            except ValueError:
+                first_seen = today_str
+
+        seen_ids.add(cid)
+        if url != BAEUMSOOP_LIST_URL:
+            seen_urls.add(url)
+        if fp:
+            seen_fps.add(fp)
+
+        merged.append(
+            {
+                "id": cid,
+                "age_group": grp,
+                "title": title,
+                "institution": _normalize_ws(str(raw_c.get("institution", ""))),
+                "target": _normalize_ws(str(raw_c.get("target", ""))),
+                "period": period or "홈페이지 확인",
+                "summary": summary,
+                "url": url,
+                "first_seen": today_str if is_new_today else first_seen,
+                "is_new_today": is_new_today or first_seen == today_str,
+            }
+        )
+
+    for c in new_courses:
+        _add_course(c, is_new_today=True)
+    for c in existing:
+        _add_course(c, is_new_today=False)
+
+    track_order = {"6~8세": 0, "11~13세": 1}
+    # 오늘 신규 우선 → 최신 수집일 우선 → 같은 날이면 6~8세 → 11~13세 순 정렬
+    merged.sort(key=lambda c: track_order.get(c["age_group"], 2))
+    merged.sort(key=lambda c: c["first_seen"], reverse=True)
+    merged.sort(key=lambda c: 0 if c["is_new_today"] else 1)
+    merged = merged[:MAX_WEB_COURSES]
+
+    count_6 = sum(1 for c in merged if c["age_group"] == "6~8세")
+    count_11 = sum(1 for c in merged if c["age_group"] == "11~13세")
+    today_new_count = sum(1 for c in merged if c["is_new_today"])
+
+    payload = {
+        "updated_at": updated_at_str,
+        "updated_date": today_str,
+        "web_url": get_web_briefing_url(),
+        "total_count": len(merged),
+        "today_new_count": today_new_count,
+        "count_6_8": count_6,
+        "count_11_13": count_11,
+        "courses": merged,
+    }
+
+    DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    (DOCS_DIR / ".nojekyll").write_text("", encoding="utf-8")
+    WEB_DATA_PATH.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    WEB_HTML_PATH.write_text(_render_web_briefing_html(payload), encoding="utf-8")
+    print(
+        f"[웹페이지] docs/index.html 갱신 완료 "
+        f"(전체 {len(merged)}건 / 오늘 신규 {today_new_count}건 | 6~8세 {count_6}건 · 11~13세 {count_11}건)"
+    )
+    return payload
+
+
 def format_briefing_messages(
     courses: list[dict],
     today_str: str,
@@ -1324,18 +1947,20 @@ def format_briefing_messages(
     각 반환 항목은 {"text": str, "url": str, "button_title": str} 형태이며,
     글자 수가 195자를 넘으면 요약 메시지와 신청 링크 메시지로 자동 분할합니다.
     """
+    web_url = get_web_briefing_url()
     if not courses:
         msg = (
             f"📚 성남시 교육 브리핑 ({today_str})\n"
-            "오늘 새로 등록된 6~8세 / 11~13세 신규 추천 수업이 없습니다."
+            "오늘 새로 등록된 6~8세 / 11~13세 신규 추천 수업이 없습니다.\n"
+            f"🌐 최근 모집 중 수업 보기:\n{web_url}"
         )
         if refresh_token_rotated:
             msg += "\n⚠️ 카카오 Refresh Token 갱신 필요"
         return [
             {
                 "text": msg,
-                "url": BAEUMSOOP_LIST_URL,
-                "button_title": "배움숲 바로가기",
+                "url": web_url,
+                "button_title": "웹 브리핑 보기",
             }
         ]
 
@@ -1421,6 +2046,14 @@ def format_briefing_messages(
                     "button_title": "신청 바로가기",
                 }
             )
+
+    messages.append(
+        {
+            "text": f"🌐 전체 브리핑 웹페이지 (공유용)\n{web_url}",
+            "url": web_url,
+            "button_title": "웹 브리핑 보기",
+        }
+    )
 
     if refresh_token_rotated:
         messages.append(
@@ -1717,6 +2350,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="현재 토큰으로 메시지 전송 가능한 카카오톡 친구 목록과 UUID 출력",
     )
+    parser.add_argument(
+        "--build-web",
+        action="store_true",
+        help="--dry-run과 함께 실행해도 공유용 웹페이지(docs/index.html, docs/courses.json)를 갱신",
+    )
     return parser.parse_args()
 
 
@@ -1893,6 +2531,10 @@ def main() -> int:
     cnt_6 = sum(1 for c in final_courses if c["age_group"] == "6~8세")
     cnt_11 = sum(1 for c in final_courses if c["age_group"] == "11~13세")
     print(f"[요약] 최종 선별 신규 수업: 총 {len(final_courses)}건 (6~8세: {cnt_6}건 / 11~13세: {cnt_11}건)")
+
+    # 공유용 웹페이지(docs/index.html, docs/courses.json) 갱신
+    if (not args.dry_run and not args.no_save) or args.build_web:
+        update_web_briefing(final_courses, now_kst)
 
     send_empty = args.send_empty or os.getenv("SEND_EMPTY_BRIEFING", "").lower() == "true"
     if not final_courses and not send_empty:

@@ -1,0 +1,107 @@
+{
+  "updated_at": "2026-11-28 15:55 KST",
+  "updated_date": "2026-11-28",
+  "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
+  "total_count": 8,
+  "today_new_count": 8,
+  "count_6_8": 4,
+  "count_11_13": 4,
+  "courses": [
+    {
+      "id": "course:1508f38f5610",
+      "age_group": "6~8세",
+      "title": "체험 디지털어린이체험실 자율주행체험실",
+      "institution": "성남시 박물관",
+      "target": "6~8세 수준",
+      "period": "홈페이지 확인",
+      "summary": "",
+      "url": "https://museum.seongnam.go.kr/shm/contents/shm-exhibition01.do",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:211038",
+      "age_group": "6~8세",
+      "title": "2026년 판교어린이도서관 어린이 공연 <겨울왕국의 크리스마스> 모집 안내",
+      "institution": "판교어린이도서관",
+      "target": "6~8세 수준",
+      "period": "2026. 11. 24.(수) 10:00 ~ 마감 시",
+      "summary": "",
+      "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211038",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:211020",
+      "age_group": "6~8세",
+      "title": "2026년 판교어린이도서관 겨울 미디어교실 수강생 모집 안내",
+      "institution": "판교어린이도서관",
+      "target": "6~8세 수준",
+      "period": "2026. 11.17.(화) 10시 ~ 마감 시",
+      "summary": "",
+      "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211020",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:210487",
+      "age_group": "6~8세",
+      "title": "2026년 하반기 우리집 북클럽(가족독서토론) 모집 안내",
+      "institution": "성남시 분당도서관",
+      "target": "6~8세 수준",
+      "period": "2026. 10. 13. (화) 10:00 ~ 마감시까지",
+      "summary": "",
+      "url": "https://www.snlib.go.kr/bd/20001/bbsPostDetail.do?postIdx=210487",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:211283",
+      "age_group": "11~13세",
+      "title": "2026년 중원어린이도서관 우주과학특강 안내",
+      "institution": "중원어린이도서관",
+      "target": "11~13세 수준",
+      "period": "2026. 12. 2.(수) 10:00 ~ 선착순",
+      "summary": "",
+      "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211283",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "course:35bc4e72fa90",
+      "age_group": "11~13세",
+      "title": "성남미디어센터 크리에이터 양성 [AI특강] 생성형 AI 다음의 기술, 월드 모델 ~ 오…",
+      "institution": "성남아트센터 교육신청",
+      "target": "11~13세 수준",
+      "period": "2026-11-16 00:00 ~ 2026-12-07 23:00 관심항목 추가 대",
+      "summary": "",
+      "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=3000202&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "course:887f09fa212b",
+      "age_group": "11~13세",
+      "title": "성남미디어센터 정규강좌 VR로 만드는 2027 새해 영상 카드 ~ 2026-12-08 …",
+      "institution": "성남아트센터 교육신청",
+      "target": "11~13세 수준",
+      "period": "2026-11-17 00:00 ~ 2026-12-01 23:59 관심항목 추가 수",
+      "summary": "",
+      "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=2012180&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:210986",
+      "age_group": "11~13세",
+      "title": "중앙도서관 생성형 AI 실무 활용 특강 수강생 모집 안내",
+      "institution": "성남시 중앙도서관",
+      "target": "11~13세 수준",
+      "period": "2026. 11. 11.(수) 10:00 ~ 마감 시 - 모집인원 : 15명 -",
+      "summary": "",
+      "url": "https://www.snlib.go.kr/ct/20001/bbsPostDetail.do?postIdx=210986",
+      "first_seen": "2026-11-28",
+      "is_new_today": true
+    }
+  ]
+}
