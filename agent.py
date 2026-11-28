@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -106,9 +106,11 @@ class CourseHTMLParser(HTMLParser):
             href = attr_map.get("href", "").strip()
             onclick = attr_map.get("onclick", "").strip()
             if href and not href.startswith("#"):
-                self._block_stack[-1]["hrefs"].append(href)
+                for block in self._block_stack:
+                    block["hrefs"].append(href)
             if onclick:
-                self._block_stack[-1]["onclicks"].append(onclick)
+                for block in self._block_stack:
+                    block["onclicks"].append(onclick)
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
@@ -201,8 +203,20 @@ def _make_course_id(title: str, institution: str = "", url: str = "") -> str:
     return f"course:{digest}"
 
 
+def _build_legacy_ssl_context() -> ssl.SSLContext:
+    """일부 공공기관(.go.kr/.or.kr) 구형 TLS 암호군·인증서 체인 호환용 SSL 컨텍스트를 생성합니다."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
+    except ssl.SSLError:
+        pass
+    return ctx
+
+
 def fetch_html(url: str, timeout: int = 20) -> str:
-    """공개 웹 페이지 HTML을 가져옵니다. 일부 공공기관 인증서 체인 이슈에 대비합니다."""
+    """공개 웹 페이지 HTML을 가져옵니다. 일부 공공기관 인증서 체인·구형 TLS 이슈에 대비합니다."""
     req = urllib.request.Request(url, headers=HTTP_HEADERS, method="GET")
 
     def _read(context: ssl.SSLContext | None = None) -> str:
@@ -221,12 +235,16 @@ def fetch_html(url: str, timeout: int = 20) -> str:
     try:
         return _read()
     except urllib.error.URLError as err:
-        if isinstance(err.reason, ssl.SSLCertVerificationError) and (
+        if isinstance(err.reason, ssl.SSLError) and (
             ".go.kr" in url or ".or.kr" in url
         ):
-            print(f"[안내] {url} SSL 인증서 체인 보정 후 재시도합니다.")
-            ctx = ssl._create_unverified_context()
-            return _read(context=ctx)
+            print(f"[안내] {url} SSL/TLS 호환 모드(@SECLEVEL=1)로 재시도합니다.")
+            return _read(context=_build_legacy_ssl_context())
+        raise
+    except ssl.SSLError:
+        if ".go.kr" in url or ".or.kr" in url:
+            print(f"[안내] {url} SSL/TLS 호환 모드(@SECLEVEL=1)로 재시도합니다.")
+            return _read(context=_build_legacy_ssl_context())
         raise
 
 
@@ -377,6 +395,11 @@ NON_CLASS_URL_PATTERNS = (
     "greeting",
     "location",
     "direction",
+    "/content/view.do",
+    "/space/rsvt/",
+    "/eqpmnt/rsvt/",
+    "reviewlist",
+    "#none",
 )
 
 # 사전 신청해서 듣는 수업·체험 프로그램 키워드
@@ -409,16 +432,16 @@ CLASS_INCLUDE_KEYWORDS = (
 # 성남시 공공 교육·체험 기관 전체 목록 (생태원·박물관·청소년·문화예술·도서관)
 PUBLIC_SOURCES: tuple[tuple[str, str, str], ...] = (
     # 1) 생태원·자연·환경 교육기관
-    ("생태원", "판교환경생태학습원", "https://ppark.seongnam.go.kr:10013/"),
-    ("생태원", "맹산환경생태학습원", "https://mpark.seongnam.go.kr:10003/main.php"),
+    ("생태원", "판교환경생태학습원", "https://ppark.seongnam.go.kr:10013/community/noticeList"),
+    ("생태원", "맹산환경생태학습원", "https://mpark.seongnam.go.kr:10003/main.php?menugrp=040100&master=bbs&act=list&master_sid=3"),
+    ("생태원", "맹산환경생태학습원 예약", "https://mpark.seongnam.go.kr:10003/main.php?menugrp=020101&master=reserve&act=list"),
     ("생태원", "에코성남(탄천습지생태원)", "https://eco.seongnam.go.kr/"),
     ("생태원", "성남시 은행식물원", "https://epark.seongnam.go.kr:10010/"),
     # 2) 박물관·청소년·문화예술·직업체험 공공기관
-    ("박물관", "성남시 박물관", "https://museum.seongnam.go.kr/"),
-    ("박물관", "판교박물관 교육신청", "https://museum.seongnam.go.kr/pangyo/contents.do?mId=3010100000"),
-    ("청소년", "성남시청소년재단(수련관)", "https://www.snyouth.or.kr/"),
+    ("박물관", "성남시 박물관", "https://museum.seongnam.go.kr/shm/contents/shm-ingProgram.do"),
+    ("청소년", "성남시청소년청년재단", "https://www.snyouth.or.kr/fmcs/1"),
     ("문화예술", "성남문화예술교육센터(꿈꾸는예술터)", "https://www.snarte.or.kr/"),
-    ("문화예술", "성남아트센터(성남문화재단)", "https://www.snart.or.kr/"),
+    ("문화예술", "성남아트센터 교육신청", "https://www.snart.or.kr/main/education/list.do"),
     ("직업체험", "한국잡월드", "https://www.koreajobworld.or.kr/"),
     # 3) 성남시 공공도서관 (어린이도서관 포함 전체)
     ("도서관", "성남시 도서관 통합", "https://www.snlib.go.kr/"),
@@ -719,11 +742,303 @@ def _normalize_age_group(raw_group: str, target_text: str = "") -> str:
     return "6~8세"
 
 
+CLOSED_STATUS_KEYWORDS = (
+    "접수마감",
+    "접수 마감",
+    "모집마감",
+    "모집 마감",
+    "신청마감",
+    "신청 마감",
+    "접수종료",
+    "접수 종료",
+    "모집종료",
+    "모집 종료",
+    "신청종료",
+    "신청 종료",
+    "모집완료",
+    "모집 완료",
+    "정원마감",
+    "정원 마감",
+    "마감되었습니다",
+    "마감됐습니다",
+    "종료되었습니다",
+    "종료됐습니다",
+    "[마감]",
+    "(마감)",
+    "[종료]",
+    "(종료)",
+)
+
+_CONDITIONAL_CLOSE_RE = re.compile(
+    r"(?:선착순\s*)?(?:접수|모집|신청|정원)?\s*(?:조기\s*)?(?:마감|종료)\s*(?:시|전|될\s*수|할\s*수|예정|일시|일)"
+)
+_RANGE_MD_RE = re.compile(
+    r"(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?"
+    r"[^~\-–—\n]{0,28}?[~\-–—]\s*"
+    r"(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?"
+)
+_RANGE_SAME_MONTH_RE = re.compile(
+    r"(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?"
+    r"[^~\-–—\n]{0,25}?[~\-–—]\s*(\d{1,2})\s*일"
+)
+_TILDE_END_RE = re.compile(
+    r"~\s*(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?"
+)
+_UNTIL_END_RE = re.compile(
+    r"(?:(20\d{2})\s*[.\-/년]\s*)?(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?"
+    r"(?:\s*\([월화수목금토일]\))?(?:\s*\d{1,2}:\d{2}|\s*\d{1,2}시(?:\s*\d{1,2}분)?)?"
+    r"\s*(?:까지|마감)"
+)
+_YM_RANGE_RE = re.compile(
+    r"(20\d{2})\s*년\s*(\d{1,2})\s*월\s*[~\-–—]\s*(?:(20\d{2})\s*년\s*)?(\d{1,2})\s*월"
+)
+_YM_SINGLE_RE = re.compile(r"(20\d{2})\s*년\s*(\d{1,2})\s*월")
+_APP_PERIOD_LABEL_RE = re.compile(
+    r"(?:접수|신청|모집|예약)\s*(?:기간|일정|일시|마감)\s*[:：]?\s*([^\n]{4,140})"
+)
+_OP_PERIOD_LABEL_RE = re.compile(
+    r"(?:운영|교육|강의|수업)\s*(?:기간|일정|일시)\s*[:：]?\s*([^\n]{4,140})"
+)
+_SECTION_STOP_RE = re.compile(
+    r"(?:☐|□|■|●|○|※|✔|▪|▶|▷|운영\s*기간|교육\s*기간|강의\s*일정|수업\s*일정|모집\s*방법|접수\s*방법|신청\s*방법|모집\s*대상|대상|장소|문\s*의|수강료|참가비)"
+)
+
+
+def _safe_date(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _infer_year_for_month(month: int, today: date) -> int:
+    if month <= 2 and today.month >= 11:
+        return today.year + 1
+    if month >= 11 and today.month <= 2:
+        return today.year - 1
+    return today.year
+
+
+def _has_explicit_closed_status(text: str) -> bool:
+    if not text:
+        return False
+    sanitized = _CONDITIONAL_CLOSE_RE.sub(" ", text)
+    return any(kw in sanitized for kw in CLOSED_STATUS_KEYWORDS)
+
+
+def _extract_end_dates(text: str, today: date) -> list[date]:
+    """텍스트에서 기간 종료일(시작~종료, ~종료, 종료일까지/마감)을 모두 추출합니다."""
+    if not text:
+        return []
+    found: list[date] = []
+
+    for m in _RANGE_MD_RE.finditer(text):
+        sy, sm, sd, ey, em, ed = m.groups()
+        sm_i, sd_i, em_i, ed_i = int(sm), int(sd), int(em), int(ed)
+        sy_i = int(sy) if sy else _infer_year_for_month(sm_i, today)
+        if ey:
+            ey_i = int(ey)
+        else:
+            ey_i = sy_i + 1 if em_i < sm_i else sy_i
+        if _safe_date(sy_i, sm_i, sd_i) is None:
+            continue
+        end_dt = _safe_date(ey_i, em_i, ed_i)
+        if end_dt is not None:
+            found.append(end_dt)
+
+    for m in _RANGE_SAME_MONTH_RE.finditer(text):
+        sy, sm, sd, ed = m.groups()
+        sm_i, sd_i, ed_i = int(sm), int(sd), int(ed)
+        sy_i = int(sy) if sy else _infer_year_for_month(sm_i, today)
+        if _safe_date(sy_i, sm_i, sd_i) is None:
+            continue
+        end_dt = _safe_date(sy_i, sm_i, ed_i)
+        if end_dt is not None:
+            found.append(end_dt)
+
+    for m in _TILDE_END_RE.finditer(text):
+        ey, em, ed = m.groups()
+        em_i, ed_i = int(em), int(ed)
+        ey_i = int(ey) if ey else _infer_year_for_month(em_i, today)
+        end_dt = _safe_date(ey_i, em_i, ed_i)
+        if end_dt is not None:
+            found.append(end_dt)
+
+    for m in _UNTIL_END_RE.finditer(text):
+        ey, em, ed = m.groups()
+        em_i, ed_i = int(em), int(ed)
+        ey_i = int(ey) if ey else _infer_year_for_month(em_i, today)
+        end_dt = _safe_date(ey_i, em_i, ed_i)
+        if end_dt is not None:
+            found.append(end_dt)
+
+    return found
+
+
+def _is_course_text_expired(text: str, today: date) -> tuple[bool, str]:
+    """강좌 제목/일정/요약 텍스트 기준으로 신청기간 만료 또는 마감 여부를 판별합니다."""
+    if not text:
+        return False, ""
+    if _has_explicit_closed_status(text):
+        return True, "마감/종료 표기"
+
+    end_dates = _extract_end_dates(text, today)
+    if end_dates:
+        latest_end = max(end_dates)
+        if latest_end < today:
+            return True, f"기간 만료(~{latest_end.isoformat()})"
+        return False, ""
+
+    # 구체적 일자 없이 'YYYY년 M월'만 명시된 과거 월 공고(예: 2026년 10월 프로그램) 제외
+    ym_list: list[tuple[int, int]] = []
+    for m in _YM_RANGE_RE.finditer(text):
+        sy, sm, ey, em = m.groups()
+        sy_i, sm_i, em_i = int(sy), int(sm), int(em)
+        ey_i = int(ey) if ey else (sy_i + 1 if em_i < sm_i else sy_i)
+        if 1 <= em_i <= 12:
+            ym_list.append((ey_i, em_i))
+    for m in _YM_SINGLE_RE.finditer(text):
+        y_i, m_i = int(m.group(1)), int(m.group(2))
+        if 1 <= m_i <= 12:
+            ym_list.append((y_i, m_i))
+
+    if ym_list:
+        max_ym = max(ym_list)
+        if max_ym < (today.year, today.month):
+            return True, f"과거 월 프로그램({max_ym[0]}년 {max_ym[1]}월)"
+
+    return False, ""
+
+
+def _trim_labeled_snippet(raw_snippet: str) -> str:
+    stop = _SECTION_STOP_RE.search(raw_snippet)
+    snippet = raw_snippet[: stop.start()] if stop else raw_snippet
+    return _normalize_ws(snippet)[:90]
+
+
+def _inspect_detail_page_period(url: str, today: date) -> tuple[bool, str, str]:
+    """상세 페이지에서 접수기간/운영기간을 확인해 신청기간 만료 여부를 판별합니다.
+
+    Returns:
+        (is_expired, reason, extracted_app_period)
+    """
+    if not url or not url.startswith(("http://", "https://")):
+        return False, "", ""
+    if url.rstrip("/") in (BAEUMSOOP_LIST_URL.rstrip("/"), SNLIB_URL.rstrip("/")):
+        return False, "", ""
+
+    try:
+        html = fetch_html(url, timeout=8)
+    except Exception:
+        return False, "", ""
+
+    if "WELLCONN" in html or "서비스 접근 대기 중" in html:
+        return False, "", ""
+
+    parser = CourseHTMLParser(url)
+    parser.feed(html)
+    body = _normalize_ws(" ".join(parser.text_chunks))
+    if not body:
+        return False, "", ""
+
+    app_snippets = [
+        _trim_labeled_snippet(m.group(1))
+        for m in _APP_PERIOD_LABEL_RE.finditer(body)
+    ]
+    app_snippets = [s for s in app_snippets if s]
+    extracted_period = app_snippets[0] if app_snippets else ""
+
+    # 1) 상세 페이지 접수/신청/모집 기간 우선 판별
+    app_end_dates: list[date] = []
+    for snip in app_snippets:
+        if _has_explicit_closed_status(snip):
+            return True, f"상세페이지 마감({snip[:40]})", extracted_period
+        app_end_dates.extend(_extract_end_dates(snip, today))
+
+    if app_end_dates:
+        latest_app_end = max(app_end_dates)
+        if latest_app_end < today:
+            return True, f"상세페이지 신청기간 만료(~{latest_app_end.isoformat()})", extracted_period
+        return False, "", extracted_period
+
+    # 2) 접수기간이 '~ 마감 시'처럼 개방형이거나 미표기면 운영/수업 기간 만료 여부 확인
+    op_end_dates: list[date] = []
+    for m in _OP_PERIOD_LABEL_RE.finditer(body):
+        snip = _trim_labeled_snippet(m.group(1))
+        op_end_dates.extend(_extract_end_dates(snip, today))
+
+    if op_end_dates:
+        latest_op_end = max(op_end_dates)
+        if latest_op_end < today:
+            return True, f"상세페이지 수업/운영기간 만료(~{latest_op_end.isoformat()})", extracted_period
+
+    return False, "", extracted_period
+
+
+def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
+    """신청기간이 지났거나 마감된 강좌를 텍스트·상세페이지 기준으로 제외합니다."""
+    if not courses:
+        return []
+
+    text_passed: list[dict] = []
+    for course in courses:
+        title = str(course.get("title", ""))
+        period = str(course.get("period", ""))
+        summary = str(course.get("summary", ""))
+        # '공고 2026-11-05' 같은 등록일은 마감일이 아니므로 period 검사 시 제외
+        period_for_check = "" if period.startswith("공고 ") else period
+        combined = " | ".join(p for p in (title, period_for_check, summary) if p)
+        expired, reason = _is_course_text_expired(combined, today)
+        if expired:
+            print(f"[기간만료 제외] {title} ({reason})")
+            continue
+        text_passed.append(course)
+
+    if not text_passed:
+        return []
+
+    active: list[dict] = []
+    detail_results: dict[int, tuple[bool, str, str]] = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        future_map = {
+            pool.submit(_inspect_detail_page_period, str(c.get("url", "")), today): idx
+            for idx, c in enumerate(text_passed)
+        }
+        for future in as_completed(future_map):
+            idx = future_map[future]
+            try:
+                detail_results[idx] = future.result()
+            except Exception:
+                detail_results[idx] = (False, "", "")
+
+    for idx, course in enumerate(text_passed):
+        expired, reason, extracted_period = detail_results.get(idx, (False, "", ""))
+        if expired:
+            print(f"[기간만료 제외] {course.get('title', '')} ({reason})")
+            continue
+        cur_period = _normalize_ws(str(course.get("period", "")))
+        if (
+            extracted_period
+            and re.search(r"\d", extracted_period)
+            and (
+                not cur_period
+                or cur_period == "홈페이지 확인"
+                or cur_period.startswith("공고 ")
+            )
+        ):
+            course["period"] = extracted_period[:45]
+        active.append(course)
+
+    return active
+
+
 def filter_and_summarize_rule_based(
     candidates: list[dict],
     target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
+    today: date | None = None,
 ) -> list[dict]:
     """Gemini API를 사용할 수 없을 때 규칙·키워드 기반으로 신청형 수업을 6~8세 / 11~13세로 선별합니다."""
+    today = today or datetime.now(KST).date()
     young_only_kw = ("6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "초1", "초2", "동화", "인형극")
     young_kw = young_only_kw + ("어린이", "초등", "가족", "생태")
     older_only_kw = ("11세", "12세", "13세", "고학년", "초등 4", "초등 5", "초등 6", "초4", "초5", "초6", "중학생", "중등", "청소년", "수련관")
@@ -755,6 +1070,9 @@ def filter_and_summarize_rule_based(
             continue
 
         cleaned_title, found_date = _clean_post_title(raw)
+        expired, _ = _is_course_text_expired(cleaned_title, today)
+        if expired:
+            continue
         fp = _title_fingerprint(cleaned_title)
         if fp and fp in seen_fp:
             continue
@@ -850,7 +1168,8 @@ def filter_and_summarize_with_gemini(
    - 열람실·자료실 좌석/개방/이용시간/휴관/개관 안내
    - 단순 관람·전시·시설 이용 안내 (사전 신청하는 교육 수업이 아닌 경우)
    - 도서 대출·반납·희망도서·신착도서·시설공사·주차·채용·강사모집·입찰 공지
-   - 성인 전용, 시니어 전용, 0~5세 영유아 전용, 이미 마감/종료된 수업
+   - 성인 전용, 시니어 전용, 0~5세 영유아 전용
+   - 신청기간(접수기간)이 오늘({today_str}) 이전으로 이미 지났거나 마감·종료된 수업
 3. 선별한 수업은 아래 요청된 연령 트랙 중 더 알맞은 쪽으로 정확히 분류하세요(각 트랙당 최대 4건):
 {tracks_desc}
 4. 입력 데이터에 있는 사실과 URL만 사용하고, 없는 정보는 추측하지 마세요(불명확하면 "홈페이지 확인").
@@ -923,7 +1242,7 @@ Google 검색을 사용해 성남시 공공기관에서 현재 접수 중이거�
 
 [절대 제외]
 - 열람실·좌석·휴관·운영시간 안내, 단순 전시·박물관 관람 안내 (수업 신청이 아닌 것)
-- 성인 전용, 시니어 전용, 0~5세 영유아 전용, 이미 마감되었거나 종료된 과거 수업
+- 성인 전용, 시니어 전용, 0~5세 영유아 전용, 신청기간이 오늘({today_str}) 이전으로 이미 지났거나 마감·종료된 과거 수업
 - 검색으로 확인되지 않은 임의 창작 정보 (확실한 수업이 없으면 빈 배열 반환)
 
 [출력 형식 — 설명 문구 없이 JSON만 출력]
@@ -943,7 +1262,14 @@ Google 검색을 사용해 성남시 공공기관에서 현재 접수 중이거�
 }}
 ```
 """
-        raw_resp = call_gemini_api(prompt, api_key, model=model, use_google_search=True)
+        try:
+            raw_resp = call_gemini_api(prompt, api_key, model=model, use_google_search=True)
+        except Exception as exc:
+            print(f"[경고] Gemini 웹 검색([{track}]) 중단: {exc}")
+            if "HTTP 429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
+                print("[안내] Gemini 웹 검색 할당량 제한으로 나머지 트랙 웹 검색을 생략합니다.")
+                break
+            continue
         courses = extract_json_payload(raw_resp)
         for item in courses:
             title = _normalize_ws(str(item.get("title", "")))
@@ -1479,36 +1805,45 @@ def main() -> int:
     unseen_raw = [item for item in all_raw if item["id"] not in seen_set]
     print(f"[필터] 중복 제외 후 신규 후보: {len(unseen_raw)}건")
 
-    # 2. Gemini 필터링·요약 + 부족한 연령 트랙은 Gemini 웹 검색 보완 (장애 시 규칙 기반 폴백)
+    # 2. Gemini 필터링·요약 + 부족한 연령 트랙은 Gemini 웹 검색 보완 (1차/2차 예외 분리)
+    today_date = now_kst.date()
     selected_courses: list[dict] = []
     if gemini_api_key:
-        try:
-            if unseen_raw:
+        if unseen_raw:
+            try:
                 selected_courses = filter_and_summarize_with_gemini(
                     unseen_raw, gemini_api_key, gemini_model, today_str, target_tracks
                 )
-            # 각 연령 트랙별로 직접 수집 결과가 2건 미만이면 웹 검색으로 보완
-            missing_tracks = tuple(
-                t
-                for t in target_tracks
-                if sum(
-                    1
-                    for c in selected_courses
-                    if _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
-                    == t
+            except Exception as exc:
+                print(f"[경고] Gemini 1차 필터링 실패({exc}) — 규칙·키워드 기반 필터로 자동 전환합니다.")
+                selected_courses = filter_and_summarize_rule_based(
+                    unseen_raw, target_tracks, today=today_date
                 )
-                < 2
+
+        # 각 연령 트랙별로 직접 수집 결과가 2건 미만이면 웹 검색으로 보완 (실패해도 1차 결과 유지)
+        missing_tracks = tuple(
+            t
+            for t in target_tracks
+            if sum(
+                1
+                for c in selected_courses
+                if _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
+                == t
             )
-            if missing_tracks:
+            < 2
+        )
+        if missing_tracks:
+            try:
                 grounding_courses = discover_via_gemini_search(
                     gemini_api_key, gemini_model, today_str, seen_set, missing_tracks
                 )
                 selected_courses.extend(grounding_courses)
-        except Exception as exc:
-            print(f"[경고] Gemini 호출 실패({exc}) — 규칙·키워드 기반 필터로 자동 전환합니다.")
-            selected_courses = filter_and_summarize_rule_based(unseen_raw, target_tracks)
+            except Exception as exc:
+                print(f"[경고] Gemini 웹 검색 보완 실패({exc}) — 1차 선별 결과를 유지합니다.")
     else:
-        selected_courses = filter_and_summarize_rule_based(unseen_raw, target_tracks)
+        selected_courses = filter_and_summarize_rule_based(
+            unseen_raw, target_tracks, today=today_date
+        )
 
     # 최종 중복 방어(ID + URL + 유사 제목)·열람실/관람 제외·연령 트랙 정규화
     final_courses: list[dict] = []
@@ -1552,6 +1887,9 @@ def main() -> int:
         course["url"] = raw_url if raw_url.startswith(("http://", "https://")) else BAEUMSOOP_LIST_URL
         final_courses.append(course)
 
+    # 신청기간이 지났거나 마감된 항목 제외 (텍스트 + 상세페이지 검증)
+    final_courses = filter_expired_courses(final_courses, today_date)
+
     cnt_6 = sum(1 for c in final_courses if c["age_group"] == "6~8세")
     cnt_11 = sum(1 for c in final_courses if c["age_group"] == "11~13세")
     print(f"[요약] 최종 선별 신규 수업: 총 {len(final_courses)}건 (6~8세: {cnt_6}건 / 11~13세: {cnt_11}건)")
@@ -1574,21 +1912,27 @@ def main() -> int:
         return 0
 
     access_token, rotated = resolve_kakao_token()
-    friend_uuids = (
-        resolve_friend_uuids(access_token)
-        if send_mode in ("friends", "both")
-        else []
-    )
+    effective_send_mode = send_mode
+    friend_uuids: list[str] = []
+    if send_mode in ("friends", "both"):
+        try:
+            friend_uuids = resolve_friend_uuids(access_token)
+        except Exception as exc:
+            if send_mode == "both":
+                print(f"[경고] 친구 목록 조회 실패({exc}) — '나에게 보내기(me)'만 진행합니다.")
+                effective_send_mode = "me"
+            else:
+                raise
     messages = format_briefing_messages(
         final_courses, today_str, refresh_token_rotated=rotated
     )
 
     for i, item in enumerate(messages, start=1):
         txt = item["text"]
-        print(f"[발송] 메시지 {i}/{len(messages)} ({len(txt)}자, 대상={send_mode}) 전송 중...")
+        print(f"[발송] 메시지 {i}/{len(messages)} ({len(txt)}자, 대상={effective_send_mode}) 전송 중...")
         dispatch_kakao_message(
             access_token,
-            send_mode,
+            effective_send_mode,
             friend_uuids,
             txt,
             link_url=item["url"],

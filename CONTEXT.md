@@ -1,15 +1,36 @@
-# 프로젝트 개요: 성남시 6세 이상 공공 교육 브리핑 에이전트
+# 프로젝트 개요: 성남시 6~8세 / 11~13세 공공 교육 브리핑 에이전트
 
 ## 1. 목표
-- 성남시 전체 도서관 및 공공기관(배움숲, 시립도서관 등)에서 제공하는 **만 6세 이상 참여 가능 교육/강좌**를 매일 정해진 시간에 자동 수집·요약해 카카오톡('나와의 채팅')으로 발송.
+- 성남시 배움숲, 시립도서관 전체(어린이도서관 포함), 생태학습원(판교·맹산·에코성남·은행식물원), 박물관, 청소년청년재단, 문화예술교육센터, 성남아트센터, 한국잡월드 등에서 사전 신청 가능한 수업을 **6~8세 / 11~13세 트랙**으로 수집·요약해 매일 카카오톡으로 발송.
 - 내 PC가 꺼져 있어도 동작하도록 **GitHub Actions + Gemini API + 카카오톡 REST API** 구조로 운영.
 
-## 2. 현재까지 완료된 작업
-- 카카오 디벨로퍼스 앱 생성 및 설정 완료 (`카카오 로그인 ON`, `Redirect URI: http://localhost:8000/callback`, `talk_message` 동의항목 활성화).
-- `ACCESS_TOKEN` 및 `REFRESH_TOKEN` 발급 완료.
+## 2. 현재 파일 구조
+- `agent.py`: Python 표준 라이브러리 기반 수집·요약·카카오톡 발송 메인 스크립트
+  - 기본 Gemini 모델: `gemini-3.5-flash-lite` (폴백 모델 지원)
+  - 1차 Gemini 필터링과 2차 Gemini 웹 검색(Google Search Grounding) 예외 분리 (웹 검색 429 발생 시에도 1차 선별 결과 유지, 할당량 초과 시 불필요한 추가 트랙 호출 중단)
+  - 구형 `.go.kr`/`.or.kr` SSL/TLS 호환(`@SECLEVEL=1`) 지원 및 생태원·박물관·청소년청년재단·성남아트센터 직접 수집 경로 보강
+  - **신청기간 만료 필터(`filter_expired_courses`)**: 제목·일정·요약 및 상세페이지 `접수기간`/`운영기간`을 검증해 신청기간이 지났거나 마감된 항목 제외
+  - 발송 기본값: 나 + 친구 동시 발송 (`KAKAO_SEND_MODE` 기본값 `both`, 친구 조회 실패 시 `me`로 자동 폴백)
+  - CLI 옵션: `--dry-run`, `--ignore-seen`, `--send-empty`, `--to (me|friends|both)` 등 지원
+- `seen_posts.json`: 이미 안내한 강좌 중복 방지 기록 (Actions 실행 후 자동 커밋 `[skip ci]`)
+- `.github/workflows/daily_briefing.yml`: 매일 KST 오전 7시 37분(`cron: "37 22 * * *"`, 정각 지연 회피) 자동 실행 및 수동 테스트(`workflow_dispatch`: `send_empty`(기본 `true`), `dry_run`, `send_to`, `ignore_seen`)
+- `GEMINI.md`: Antigravity 자동 로드 규칙 (`CONTEXT.md` 자동 포함 및 작업 후 최신화 지침)
+- 로컬 전용(`.gitignore` 제외): `get_token.py`, `test_send_msg.py`
 
-## 3. 남은 작업 및 필요한 파일 구조
-- `agent.py`: 성남시 배움숲/도서관 수집 → Gemini API 요약 → 카카오 토큰 자동 갱신 및 발송
-- `seen_posts.json`: 이미 안내한 강좌 중복 방지 기록 (`[]`)
-- `.github/workflows/daily_briefing.yml`: 매일 KST 오전 8시(UTC 23:00) 자동 실행 스케줄
-- GitHub Private 저장소 생성 후 Secrets(`GEMINI_API_KEY`, `KAKAO_REST_API_KEY`, `KAKAO_ACCESS_TOKEN`, `KAKAO_REFRESH_TOKEN`) 등록
+## 3. 완료된 작업
+- 카카오 디벨로퍼스 앱 생성·설정 및 토큰(`ACCESS_TOKEN`, `REFRESH_TOKEN`) 발급 완료.
+- `agent.py` 구현 및 성남시 교육 브리핑 자동화 배포 완료 (`main` 브랜치).
+- 나 + 친구 동시 발송 기본값 적용 및 기본 Gemini 모델 `gemini-3.5-flash-lite` 변경 완료.
+- 11~13세 수업 매칭 강화 및 `ignore_seen` 테스트 옵션 추가 완료.
+- GitHub Actions 스케줄러(`.github/workflows/daily_briefing.yml`) 및 `seen_posts.json` 자동 커밋 파이프라인 구성 완료.
+- `GEMINI.md` 생성 및 `CONTEXT.md` 자동 로드/최신화 규칙 적용 완료.
+- **2026-11-28 전송 누락/지연 및 기간 만료 개선 완료**:
+  - Gemini 1차 필터링과 2차 웹 검색 예외 분리(429 발생 시 1차 결과 유실 버그 수정).
+  - 공공기관 구형 TLS(`@SECLEVEL=1`) 호환 추가 및 생태원·박물관·청소년청년재단·성남아트센터 수집 URL 보강, 네비게이션 메뉴 블록 오탐 제거.
+  - 신청기간이 지났거나 마감된 항목 자동 제외 로직(텍스트 + 상세페이지 검증) 추가.
+  - `SEND_EMPTY_BRIEFING` 기본값 `true` 변경(신규 0건이어도 브리핑 수신) 및 `cron` 정각(`0 23 * * *`) → 비정각(`37 22 * * *`, KST 07:37) 조정.
+
+## 4. 향후 확인 / 남은 작업
+- 비정각 `cron`(`37 22 * * *`) 적용 후 실제 KST 오전 7:37~8:00대 발송 지연 개선 여부 모니터링.
+- GitHub Actions 무료 `schedule` 자체 지연이 계속 크다면 외부 무료 크론(`cron-job.org` 등)에서 `workflow_dispatch` API 호출 연동 검토.
+- 정기 발송 결과 모니터링 및 누락/오탐 강좌 발생 시 수집·매칭 로직 보완.
