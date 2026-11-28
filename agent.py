@@ -2192,11 +2192,11 @@ def resolve_friend_uuids(access_token: str) -> list[str]:
             if any(w in str(f.get("profile_nickname", "")) for w in wanted)
         ]
         if not matched:
-            nicknames = [str(f.get("profile_nickname", "")) for f in allowed]
             raise RuntimeError(
-                f"KAKAO_FRIEND_NAMES({raw_names})와 일치하는 친구를 찾지 못했습니다. "
-                f"조회된 친구: {nicknames}"
+                f"KAKAO_FRIEND_NAMES와 일치하는 친구를 찾지 못했습니다. "
+                f"(조회된 허용 친구: {len(allowed)}명)"
             )
+        print(f"[카카오-친구] 지정된 수신 대상 {len(matched)}명 선택 완료")
         return [str(f["uuid"]) for f in matched]
 
     if not allowed:
@@ -2206,8 +2206,7 @@ def resolve_friend_uuids(access_token: str) -> list[str]:
             "친구 계정으로 카카오 로그인 동의(friends, talk_message)를 완료해 주세요."
         )
 
-    names = ", ".join(str(f.get("profile_nickname", "(이름없음)")) for f in allowed)
-    print(f"[카카오-친구] 수신 대상 {len(allowed)}명 자동 선택: {names}")
+    print(f"[카카오-친구] 수신 대상 {len(allowed)}명 자동 선택 완료")
     return [str(f["uuid"]) for f in allowed]
 
 
@@ -2239,8 +2238,14 @@ def send_kakao_friends_message(
 
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
-                body = resp.read().decode("utf-8")
-                print(f"[카카오-친구] 전송 성공({len(batch)}명): {body}")
+                raw_body = resp.read().decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(raw_body)
+                    ok_cnt = len(parsed.get("successful_receiver_uuids") or [])
+                    fail_cnt = len(parsed.get("failure_info") or [])
+                    print(f"[카카오-친구] 전송 완료 (요청 {len(batch)}명 | 성공 {ok_cnt}명 / 실패 {fail_cnt}명)")
+                except ValueError:
+                    print(f"[카카오-친구] 전송 성공({len(batch)}명)")
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"카카오 친구 전송 실패 HTTP {err.code}: {detail}") from err

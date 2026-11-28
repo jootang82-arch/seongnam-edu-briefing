@@ -11,7 +11,7 @@
   - 구형 `.go.kr`/`.or.kr` SSL/TLS 호환(`@SECLEVEL=1`) 지원 및 생태원·박물관·청소년청년재단·성남아트센터 직접 수집 경로 보강
   - **신청기간 만료 필터(`filter_expired_courses`)**: 제목·일정·요약 및 상세페이지 `접수기간`/`운영기간`을 검증해 신청기간이 지났거나 마감된 항목 제외
   - **공유용 웹페이지 생성(`update_web_briefing`)**: 실행 시 `docs/index.html`, `docs/courses.json`, `docs/.nojekyll` 자동 갱신 (오늘 신규 + 최근 45일 이내 신청 가능 누적 수업, 만료 항목 자동 제거, 연령 탭/검색/공유 버튼 지원)
-  - 발송 기본값: 나 + 친구 동시 발송 (`KAKAO_SEND_MODE` 기본값 `both`, 친구 조회 실패 시 `me`로 자동 폴백, 웹페이지 공유 링크 포함)
+  - 발송 기본값: 나 + 친구 동시 발송 (`KAKAO_SEND_MODE` 기본값 `both`, 친구 조회 실패 시 `me`로 자동 폴백, 웹페이지 공유 링크 포함, Actions 로그에서 친구 닉네임·UUID 마스킹)
   - CLI 옵션: `--dry-run`, `--ignore-seen`, `--send-empty`, `--build-web`, `--to (me|friends|both)` 등 지원
 - `docs/`: GitHub Pages 정적 웹 브리핑 출력 디렉토리 (`index.html`, `courses.json`, `.nojekyll`)
   - 공개 예정 URL: `https://jootang82-arch.github.io/seongnam-edu-briefing/`
