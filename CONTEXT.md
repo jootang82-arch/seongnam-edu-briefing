@@ -16,7 +16,7 @@
 - `docs/`: GitHub Pages 정적 웹 브리핑 출력 디렉토리 (`index.html`, `courses.json`, `.nojekyll`)
   - 공개 예정 URL: `https://jootang82-arch.github.io/seongnam-edu-briefing/`
 - `seen_posts.json`: 이미 안내한 강좌 중복 방지 기록 (Actions 실행 후 `docs/`와 함께 자동 커밋 `[skip ci]`)
-- `.github/workflows/daily_briefing.yml`: 매일 KST 오전 7시 37분(`cron: "37 22 * * *"`, 정각 지연 회피) 자동 실행 및 수동 테스트(`workflow_dispatch`: `send_empty`(기본 `true`), `dry_run`, `send_to`, `ignore_seen`), `WEB_BRIEFING_URL` 자동 주입 및 `seen_posts.json`/`docs/` 자동 커밋
+- `.github/workflows/daily_briefing.yml`: 매일 KST 오전 7시 37분(`cron: "37 22 * * *"`, 정각 지연 회피) 자동 실행 및 수동 테스트(`workflow_dispatch`: `send_empty`(기본 `true`), `dry_run`, `send_to`, `ignore_seen`), `WEB_BRIEFING_URL` 자동 주입, `seen_posts.json`/`docs/` 자동 커밋 및 `actions/deploy-pages@v4` 자동 배포
 - `GEMINI.md`: Antigravity 자동 로드 규칙 (`CONTEXT.md` 자동 포함 및 작업 후 최신화 지침)
 - 로컬 전용(`.gitignore` 제외): `get_token.py`, `test_send_msg.py`
 
@@ -32,11 +32,13 @@
   - 공공기관 구형 TLS(`@SECLEVEL=1`) 호환 추가 및 생태원·박물관·청소년청년재단·성남아트센터 수집 URL 보강, 네비게이션 메뉴 블록 오탐 제거.
   - 신청기간이 지났거나 마감된 항목 자동 제외 로직(텍스트 + 상세페이지 검증) 추가.
   - `SEND_EMPTY_BRIEFING` 기본값 `true` 변경 및 `cron` 비정각(`37 22 * * *`, KST 07:37) 조정.
-- **2026-11-28 GitHub Pages 공유용 웹페이지 자동 생성 구현 완료**:
+- **2026-11-28 GitHub Pages 공유용 웹페이지 자동 생성·배포 구현 완료**:
   - `agent.py`에 `docs/index.html`, `docs/courses.json`, `docs/.nojekyll` 자동 생성·아카이브 갱신 기능 추가.
-  - 카카오톡 메시지에 공유용 웹페이지 링크(`WEB_BRIEFING_URL`) 포함 및 GitHub Actions `docs/` 자동 커밋 연동 완료.
+  - 카카오톡 메시지에 공유용 웹페이지 링크(`WEB_BRIEFING_URL`) 포함 및 Actions 로그 친구 닉네임·UUID 마스킹 적용.
+  - 저장소 Public 전환 및 `https://jootang82-arch.github.io/seongnam-edu-briefing/` 배포 확인.
+  - `daily_briefing.yml`에 `actions/configure-pages@v5` + `actions/upload-pages-artifact@v3` + `actions/deploy-pages@v4` 자동 배포 잡 추가(`GITHUB_TOKEN` 푸시 시 브랜치 빌드 미트리거 문제 해결).
 
 ## 4. 향후 확인 / 남은 작업
-- GitHub 저장소 설정에서 **Public 전환 + Settings → Pages (`main` 브랜치 `/docs` 폴더)** 활성화 후 `https://jootang82-arch.github.io/seongnam-edu-briefing/` 접속 확인.
+- GitHub 저장소 **Settings → Pages → Source**를 `Deploy from a branch`에서 **`GitHub Actions`** 로 전환해 매일 실행 직후 자동 재배포 활성화.
 - (선택) 카카오 디벨로퍼스 Web 플랫폼 도메인에 `https://jootang82-arch.github.io` 등록 시 카톡 '웹 브리핑 보기' 버튼 바로 이동 가능.
 - 비정각 `cron`(`37 22 * * *`) 적용 후 실제 KST 오전 7:37~8:00대 발송 지연 개선 여부 모니터링(지연 지속 시 `cron-job.org` 등 외부 크론 연동 검토).

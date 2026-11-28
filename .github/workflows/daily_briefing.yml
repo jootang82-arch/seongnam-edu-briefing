@@ -44,6 +44,12 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
   daily-briefing:
@@ -94,3 +100,25 @@ jobs:
           else
             echo "seen_posts.json 및 docs 변경 없음 — 커밋 생략"
           fi
+
+      - name: Setup GitHub Pages
+        if: inputs.dry_run != 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        if: inputs.dry_run != 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./docs
+
+  deploy-pages:
+    needs: daily-briefing
+    if: inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
