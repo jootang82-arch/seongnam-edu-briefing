@@ -1078,6 +1078,9 @@ _SECTION_STOP_RE = re.compile(
 _EXPLICIT_YMD_RE = re.compile(
     r"(?<![0-9])(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?(?![0-9])"
 )
+_SHORT_MD_RE = re.compile(
+    r"(?<![0-9.])(\d{1,2})\s*[/월]\s*(\d{1,2})\s*일?(?![0-9])"
+)
 _CHILD_GRADE_RANGE_RE = re.compile(
     r"(?:초등(?:학생)?|초)\s*(\d)\s*[~\-–—]\s*(?:초등?|초)?\s*(\d)\s*학년?"
 )
@@ -1232,7 +1235,45 @@ def _extract_start_dates(text: str, today: date) -> list[date]:
             dt = _safe_date(y_i, m_i, d_i)
             if dt is not None:
                 found.append(dt)
+    if not found:
+        for m in _SHORT_MD_RE.finditer(text):
+            m_i, d_i = int(m.group(1)), int(m.group(2))
+            if not (1 <= m_i <= 12 and 1 <= d_i <= 31):
+                continue
+            y_i = _infer_year_for_month(m_i, today)
+            dt = _safe_date(y_i, m_i, d_i)
+            if dt is not None:
+                found.append(dt)
     return found
+
+
+def _determine_apply_status(
+    period_text: str,
+    today: date,
+    detail_start_iso: str = "",
+) -> tuple[str, str]:
+    """접수 시작일을 기준으로 ('접수중' | '접수예정', 'YYYY-MM-DD' 또는 '')를 판별합니다."""
+    start_dt: date | None = None
+    if detail_start_iso:
+        try:
+            start_dt = date.fromisoformat(detail_start_iso)
+        except ValueError:
+            start_dt = None
+
+    cleaned_period = _normalize_ws(period_text)
+    if start_dt is None and cleaned_period and not cleaned_period.startswith("공고 "):
+        candidates = _extract_start_dates(cleaned_period, today)
+        if candidates:
+            start_dt = min(candidates)
+
+    if start_dt is not None:
+        if start_dt > today:
+            return "접수예정", start_dt.isoformat()
+        return "접수중", start_dt.isoformat()
+
+    if any(kw in cleaned_period for kw in ("접수예정", "모집예정", "신청예정", "준비중", "오픈예정")):
+        return "접수예정", ""
+    return "접수중", ""
 
 
 def _extract_main_body(body: str) -> str:
@@ -1406,6 +1447,7 @@ def _inspect_detail_page_info(url: str, today: date) -> dict:
         "expired": False,
         "reason": "",
         "period": "",
+        "app_start_date": "",
         "target": "",
         "inferred_age_group": "",
         "is_non_child": False,
@@ -1481,6 +1523,8 @@ def _inspect_detail_page_info(url: str, today: date) -> dict:
         app_end_dates.extend(_extract_end_dates(snip, today))
         app_start_dates.extend(_extract_start_dates(snip, today))
 
+    earliest_app_start_iso = min(app_start_dates).isoformat() if app_start_dates else ""
+
     if app_end_dates:
         latest_app_end = max(app_end_dates)
         if latest_app_end < today:
@@ -1489,12 +1533,14 @@ def _inspect_detail_page_info(url: str, today: date) -> dict:
                 "expired": True,
                 "reason": f"상세페이지 신청기간 만료(~{latest_app_end.isoformat()})",
                 "period": extracted_period,
+                "app_start_date": earliest_app_start_iso,
                 "target": extracted_target,
                 "inferred_age_group": inferred_age,
             }
         return {
             **empty,
             "period": extracted_period,
+            "app_start_date": earliest_app_start_iso,
             "target": extracted_target,
             "inferred_age_group": inferred_age,
         }
@@ -1556,6 +1602,7 @@ def _inspect_detail_page_info(url: str, today: date) -> dict:
     return {
         **empty,
         "period": extracted_period,
+        "app_start_date": earliest_app_start_iso,
         "target": extracted_target,
         "inferred_age_group": inferred_age,
     }
@@ -1644,6 +1691,15 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
             course["age_group"] = inferred_age
             if extracted_target:
                 course["target"] = extracted_target[:48]
+
+        apply_status, apply_start_iso = _determine_apply_status(
+            str(course.get("period", "")),
+            today,
+            detail_start_iso=str(info.get("app_start_date", ""))
+            or str(course.get("apply_start_date", "")),
+        )
+        course["apply_status"] = apply_status
+        course["apply_start_date"] = apply_start_iso
 
         active.append(course)
 
@@ -1781,6 +1837,7 @@ def filter_and_summarize_with_gemini(
 
 [엄격한 선별 기준]
 1. **사전 신청(수강신청/참가예약/접수)을 통해 직접 참여해 듣는 수업·강좌·교실·특강·체험 교육 프로그램**만 선별하세요.
+   - **현재 접수 중인 수업뿐 아니라, 아직 신청기간 이전(곧 접수 시작 예정/준비중)인 수업도 반드시 포함**하세요.
 2. **절대 제외 항목 (하나라도 해당하면 무조건 탈락)**:
    - 열람실·자료실 좌석/개방/이용시간/휴관/개관 안내, 자유수영 등 단순 시설 이용
    - 단순 관람·전시·시설 이용 안내 (사전 신청하는 교육·체험·인형극 수업이 아닌 경우)
@@ -1957,6 +2014,8 @@ def _render_web_briefing_html(payload: dict) -> str:
     updated_date = html_lib.escape(str(payload.get("updated_date", "")))
     total_count = int(payload.get("total_count", 0))
     today_new_count = int(payload.get("today_new_count", 0))
+    count_open = int(payload.get("count_open", 0))
+    count_upcoming = int(payload.get("count_upcoming", 0))
     count_6 = int(payload.get("count_6_8", 0))
     count_11 = int(payload.get("count_11_13", 0))
     count_all = int(payload.get("count_all", 0))
@@ -1969,9 +2028,9 @@ def _render_web_briefing_html(payload: dict) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>성남시 공공 교육·체험 데일리 브리핑</title>
-  <meta name="description" content="성남시 6~8세, 11~13세, 전체 대상 사전 신청 가능 공공 교육·체험 수업 매일 자동 브리핑 ({updated_date})" />
+  <meta name="description" content="성남시 6~8세, 11~13세, 전체 대상 사전 신청 가능·예정 공공 교육·체험 수업 매일 자동 브리핑 ({updated_date})" />
   <meta property="og:title" content="성남시 공공 교육·체험 데일리 브리핑" />
-  <meta property="og:description" content="6~8세({count_6}건) · 11~13세({count_11}건) · 전체({count_all}건) 현재 신청 가능한 공공 수업 ({updated_date} 업데이트)" />
+  <meta property="og:description" content="신청중({count_open}건) · 신청예정({count_upcoming}건) | 6~8세({count_6}) · 11~13세({count_11}) · 전체({count_all}) ({updated_date})" />
   <meta property="og:type" content="website" />
   <style>
     :root {{
@@ -2161,7 +2220,42 @@ def _render_web_briefing_html(payload: dict) -> str:
     .badge-young {{ background: var(--young-bg); color: var(--young-fg); }}
     .badge-older {{ background: var(--older-bg); color: var(--older-fg); }}
     .badge-all {{ background: var(--all-bg); color: var(--all-fg); }}
-    .badge-new {{ background: var(--new-bg); color: var(--new-fg); }}
+    .badge-open {{ background: #dcfce7; color: #166534; }}
+    .badge-upcoming {{ background: #ffedd5; color: #c2410c; }}
+    .badge-new {{ background: #fce7f3; color: #9d174d; }}
+    .section-block {{ margin-top: 22px; }}
+    .section-block:first-child {{ margin-top: 8px; }}
+    .section-head {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 0 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--border);
+    }}
+    .section-head h2 {{
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }}
+    .section-sub {{
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }}
+    .controls-row {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+    }}
     .badge-inst {{
       background: var(--surface-soft);
       color: var(--text-muted);
@@ -2260,29 +2354,38 @@ def _render_web_briefing_html(payload: dict) -> str:
         <button class="share-btn" id="shareBtn" type="button">🔗 페이지 공유</button>
       </div>
       <div class="meta-row" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
-        <div class="stat"><span class="val">{total_count}건</span><span class="lbl">현재 신청 가능</span></div>
-        <div class="stat"><span class="val">{today_new_count}건</span><span class="lbl">오늘 신규</span></div>
+        <div class="stat"><span class="val">{count_open}건</span><span class="lbl">🟢 현재 신청중</span></div>
+        <div class="stat"><span class="val">{count_upcoming}건</span><span class="lbl">📅 신청 예정</span></div>
         <div class="stat"><span class="val">{count_6}건</span><span class="lbl">🐣 6~8세</span></div>
         <div class="stat"><span class="val">{count_11}건</span><span class="lbl">🚀 11~13세</span></div>
         <div class="stat"><span class="val">{count_all}건</span><span class="lbl">👨‍👩‍👧‍👦 전체</span></div>
       </div>
-      <div class="updated-badge">🕒 최종 업데이트: {updated_at} (신청기간 만료 항목 자동 제외)</div>
+      <div class="updated-badge">🕒 최종 업데이트: {updated_at} (신청기간 만료 항목 자동 제외 · 접수 전 예정 강좌 포함)</div>
     </header>
 
     <section class="controls" aria-label="필터 및 검색">
-      <div class="tabs" id="filterTabs">
-        <button class="tab active" type="button" data-filter="all">모두 ({total_count})</button>
-        <button class="tab" type="button" data-filter="today">✨ 오늘 신규 ({today_new_count})</button>
-        <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 ({count_6})</button>
-        <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 ({count_11})</button>
-        <button class="tab" type="button" data-filter="전체">👨‍👩‍👧‍👦 전체 ({count_all})</button>
+      <div class="controls-row">
+        <div class="tabs" id="statusTabs">
+          <button class="tab active" type="button" data-status="all">전체 상태 ({total_count})</button>
+          <button class="tab" type="button" data-status="접수중">🟢 현재 신청중 ({count_open})</button>
+          <button class="tab" type="button" data-status="접수예정">📅 신청 예정 ({count_upcoming})</button>
+        </div>
+        <div class="search-box">
+          <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 유스센터, 육아, 도서관, 생태)" />
+        </div>
       </div>
-      <div class="search-box">
-        <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 유스센터, 육아, 도서관, 생태)" />
+      <div class="controls-row">
+        <div class="tabs" id="filterTabs">
+          <button class="tab active" type="button" data-filter="all">모든 연령 ({total_count})</button>
+          <button class="tab" type="button" data-filter="today">✨ 오늘 신규 ({today_new_count})</button>
+          <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 ({count_6})</button>
+          <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 ({count_11})</button>
+          <button class="tab" type="button" data-filter="전체">👨‍👩‍👧‍👦 전체 ({count_all})</button>
+        </div>
       </div>
     </section>
 
-    <main id="courseList" class="grid" aria-live="polite"></main>
+    <main id="courseSections" aria-live="polite"></main>
     <div id="emptyState" class="empty" hidden>
       <div id="emptyMsg">조건에 맞는 수업이 없습니다.</div>
       <button id="resetBtn" type="button">필터 초기화</button>
@@ -2300,13 +2403,15 @@ def _render_web_briefing_html(payload: dict) -> str:
       const payload = JSON.parse(document.getElementById("briefing-data").textContent || "{{}}");
       const courses = Array.isArray(payload.courses) ? payload.courses : [];
       const updatedDate = payload.updated_date || "";
+      let activeStatus = "all";
       let activeFilter = "all";
       let searchQuery = "";
 
-      const listEl = document.getElementById("courseList");
+      const sectionsEl = document.getElementById("courseSections");
       const emptyEl = document.getElementById("emptyState");
       const emptyMsg = document.getElementById("emptyMsg");
       const searchInput = document.getElementById("searchInput");
+      const statusTabs = Array.from(document.querySelectorAll("#statusTabs .tab"));
       const tabs = Array.from(document.querySelectorAll("#filterTabs .tab"));
 
       function esc(str) {{
@@ -2323,13 +2428,64 @@ def _render_web_briefing_html(payload: dict) -> str:
         return /^https?:\\/\\//i.test(u) ? u : "{BAEUMSOOP_LIST_URL}";
       }}
 
+      function calcDDay(startIso) {{
+        if (!startIso || !updatedDate) return "";
+        const s = new Date(startIso + "T00:00:00");
+        const t = new Date(updatedDate + "T00:00:00");
+        const diff = Math.round((s - t) / 86400000);
+        return diff > 0 ? "D-" + diff : "";
+      }}
+
+      function renderCard(c) {{
+        const isUpcoming = c.apply_status === "접수예정";
+        const dday = isUpcoming ? calcDDay(c.apply_start_date) : "";
+        const statusBadge = isUpcoming
+          ? '<span class="badge badge-upcoming">📅 신청예정' + (dday ? " " + dday : "") + "</span>"
+          : '<span class="badge badge-open">🟢 신청중</span>';
+        const trackBadge =
+          c.age_group === "6~8세"
+            ? '<span class="badge badge-young">🐣 6~8세</span>'
+            : c.age_group === "전체"
+              ? '<span class="badge badge-all">👨‍👩‍👧‍👦 전체</span>'
+              : '<span class="badge badge-older">🚀 11~13세</span>';
+        const newBadge = c.is_new_today
+          ? '<span class="badge badge-new">NEW 오늘</span>'
+          : "";
+        const instBadge = c.institution
+          ? '<span class="badge badge-inst">' + esc(c.institution) + "</span>"
+          : "";
+        const metaRows = [];
+        if (c.target) metaRows.push("<li><strong>대상</strong>" + esc(c.target) + "</li>");
+        if (c.period && c.period !== "홈페이지 확인") {{
+          metaRows.push("<li><strong>일정</strong>" + esc(c.period) + "</li>");
+        }}
+        if (c.summary) metaRows.push("<li><strong>내용</strong>" + esc(c.summary) + "</li>");
+        const seenLabel = c.first_seen ? "수집일 " + esc(c.first_seen) : "";
+
+        return (
+          '<article class="card">' +
+            '<div class="badges">' + statusBadge + trackBadge + newBadge + instBadge + "</div>" +
+            '<h2 class="card-title">' + esc(c.title) + "</h2>" +
+            '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
+            '<div class="card-footer">' +
+              '<span class="seen-date">' + seenLabel + "</span>" +
+              '<a class="cta" href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener noreferrer">' +
+                (isUpcoming ? "일정 확인하기 →" : "신청 바로가기 →") +
+              "</a>" +
+            "</div>" +
+          "</article>"
+        );
+      }}
+
       function render() {{
         const q = searchQuery.trim().toLowerCase();
         const filtered = courses.filter((c) => {{
+          const st = c.apply_status === "접수예정" ? "접수예정" : "접수중";
+          if (activeStatus !== "all" && st !== activeStatus) return false;
           if (activeFilter === "today" && !c.is_new_today) return false;
           if ((activeFilter === "6~8세" || activeFilter === "11~13세" || activeFilter === "전체") && c.age_group !== activeFilter) return false;
           if (q) {{
-            const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group]
+            const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group, st]
               .join(" ")
               .toLowerCase();
             if (!hay.includes(q)) return false;
@@ -2338,52 +2494,54 @@ def _render_web_briefing_html(payload: dict) -> str:
         }});
 
         if (!filtered.length) {{
-          listEl.innerHTML = "";
+          sectionsEl.innerHTML = "";
           emptyEl.hidden = false;
           emptyMsg.textContent =
             activeFilter === "today" && !q
-              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '모두' 탭에서 현재 신청 가능한 최근 수업을 확인해 보세요."
+              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '모든 연령' 탭에서 신청 가능·예정 수업을 확인해 보세요."
               : "조건에 맞는 수업이 없습니다.";
           return;
         }}
 
         emptyEl.hidden = true;
-        listEl.innerHTML = filtered
-          .map((c) => {{
-            const trackBadge =
-              c.age_group === "6~8세"
-                ? '<span class="badge badge-young">🐣 6~8세</span>'
-                : c.age_group === "전체"
-                  ? '<span class="badge badge-all">👨‍👩‍👧‍👦 전체</span>'
-                  : '<span class="badge badge-older">🚀 11~13세</span>';
-            const newBadge = c.is_new_today
-              ? '<span class="badge badge-new">NEW 오늘</span>'
-              : "";
-            const instBadge = c.institution
-              ? '<span class="badge badge-inst">' + esc(c.institution) + "</span>"
-              : "";
-            const metaRows = [];
-            if (c.target) metaRows.push("<li><strong>대상</strong>" + esc(c.target) + "</li>");
-            if (c.period && c.period !== "홈페이지 확인") {{
-              metaRows.push("<li><strong>일정</strong>" + esc(c.period) + "</li>");
-            }}
-            if (c.summary) metaRows.push("<li><strong>내용</strong>" + esc(c.summary) + "</li>");
-            const seenLabel = c.first_seen ? "수집일 " + esc(c.first_seen) : "";
+        const openItems = filtered.filter((c) => c.apply_status !== "접수예정");
+        const upcomingItems = filtered
+          .filter((c) => c.apply_status === "접수예정")
+          .sort((a, b) => (a.apply_start_date || "9999-99-99").localeCompare(b.apply_start_date || "9999-99-99"));
 
-            return (
-              '<article class="card">' +
-                '<div class="badges">' + trackBadge + newBadge + instBadge + "</div>" +
-                '<h2 class="card-title">' + esc(c.title) + "</h2>" +
-                '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
-                '<div class="card-footer">' +
-                  '<span class="seen-date">' + seenLabel + "</span>" +
-                  '<a class="cta" href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener noreferrer">신청 바로가기 →</a>' +
-                "</div>" +
-              "</article>"
-            );
-          }})
-          .join("");
+        const blocks = [];
+        if (openItems.length) {{
+          blocks.push(
+            '<section class="section-block">' +
+              '<div class="section-head">' +
+                '<h2>🟢 현재 신청 중 (' + openItems.length + '건)</h2>' +
+                '<span class="section-sub">지금 바로 접수 가능한 수업</span>' +
+              '</div>' +
+              '<div class="grid">' + openItems.map(renderCard).join("") + '</div>' +
+            '</section>'
+          );
+        }}
+        if (upcomingItems.length) {{
+          blocks.push(
+            '<section class="section-block">' +
+              '<div class="section-head">' +
+                '<h2>📅 신청 예정 · 접수 전 (' + upcomingItems.length + '건)</h2>' +
+                '<span class="section-sub">접수 시작일 빠른 순 정렬</span>' +
+              '</div>' +
+              '<div class="grid">' + upcomingItems.map(renderCard).join("") + '</div>' +
+            '</section>'
+          );
+        }}
+        sectionsEl.innerHTML = blocks.join("");
       }}
+
+      statusTabs.forEach((btn) => {{
+        btn.addEventListener("click", () => {{
+          activeStatus = btn.dataset.status || "all";
+          statusTabs.forEach((t) => t.classList.toggle("active", t === btn));
+          render();
+        }});
+      }});
 
       tabs.forEach((btn) => {{
         btn.addEventListener("click", () => {{
@@ -2399,9 +2557,11 @@ def _render_web_briefing_html(payload: dict) -> str:
       }});
 
       document.getElementById("resetBtn").addEventListener("click", () => {{
+        activeStatus = "all";
         activeFilter = "all";
         searchQuery = "";
         searchInput.value = "";
+        statusTabs.forEach((t) => t.classList.toggle("active", t.dataset.status === "all"));
         tabs.forEach((t) => t.classList.toggle("active", t.dataset.filter === "all"));
         render();
       }});
@@ -2606,10 +2766,18 @@ def update_web_briefing(
         if fp:
             seen_fps.add(fp)
 
+        apply_status, apply_start_iso = _determine_apply_status(
+            period,
+            today,
+            detail_start_iso=_normalize_ws(str(raw_c.get("apply_start_date", ""))),
+        )
+
         merged.append(
             {
                 "id": cid,
                 "age_group": grp,
+                "apply_status": apply_status,
+                "apply_start_date": apply_start_iso,
                 "title": title,
                 "institution": _normalize_ws(str(raw_c.get("institution", ""))),
                 "target": _normalize_ws(str(raw_c.get("target", ""))),
@@ -2627,12 +2795,15 @@ def update_web_briefing(
         _add_course(c, is_new_today=False)
 
     track_order = {"6~8세": 0, "11~13세": 1, "전체": 2}
-    # 오늘 신규 우선 → 최신 수집일 우선 → 같은 날이면 6~8세 → 11~13세 → 전체 순 정렬
+    # 현재 신청중 우선 → 오늘 신규 우선 → 최신 수집일(예정은 접수 시작일 빠른 순) → 6~8세 → 11~13세 → 전체 순 정렬
     merged.sort(key=lambda c: track_order.get(c["age_group"], 3))
     merged.sort(key=lambda c: c["first_seen"], reverse=True)
     merged.sort(key=lambda c: 0 if c["is_new_today"] else 1)
+    merged.sort(key=lambda c: 0 if c["apply_status"] != "접수예정" else 1)
     merged = merged[:MAX_WEB_COURSES]
 
+    count_open = sum(1 for c in merged if c["apply_status"] != "접수예정")
+    count_upcoming = sum(1 for c in merged if c["apply_status"] == "접수예정")
     count_6 = sum(1 for c in merged if c["age_group"] == "6~8세")
     count_11 = sum(1 for c in merged if c["age_group"] == "11~13세")
     count_all = sum(1 for c in merged if c["age_group"] == "전체")
@@ -2644,6 +2815,8 @@ def update_web_briefing(
         "web_url": get_web_briefing_url(),
         "total_count": len(merged),
         "today_new_count": today_new_count,
+        "count_open": count_open,
+        "count_upcoming": count_upcoming,
         "count_6_8": count_6,
         "count_11_13": count_11,
         "count_all": count_all,
@@ -2660,7 +2833,8 @@ def update_web_briefing(
     WEB_GO_PATH.write_text(_render_go_redirect_html(), encoding="utf-8")
     print(
         f"[웹페이지] docs/index.html 갱신 완료 "
-        f"(전체 {len(merged)}건 / 오늘 신규 {today_new_count}건 | 6~8세 {count_6}건 · 11~13세 {count_11}건 · 전체 {count_all}건)"
+        f"(전체 {len(merged)}건: 신청중 {count_open}건 · 신청예정 {count_upcoming}건 / 오늘 신규 {today_new_count}건 | "
+        f"6~8세 {count_6}건 · 11~13세 {count_11}건 · 전체 {count_all}건)"
     )
     return payload
 
@@ -2694,88 +2868,112 @@ def format_briefing_messages(
         ]
 
     messages: list[dict] = []
-    # 6~8세 → 11~13세 → 전체 트랙 순으로 정렬
+    try:
+        today_dt = date.fromisoformat(today_str)
+    except ValueError:
+        today_dt = datetime.now(KST).date()
+
+    # 현재 신청중과 신청 예정(접수 전)을 명확히 분리해 정렬 (신청중 먼저 → 신청예정 이어서)
     track_order = {"6~8세": 0, "11~13세": 1, "전체": 2}
-    sorted_courses = sorted(
-        courses,
-        key=lambda c: track_order.get(
-            _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", ""))),
-            3,
-        ),
+    enriched: list[tuple[str, str, str, dict]] = []
+    for c in courses:
+        grp = _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
+        st = str(c.get("apply_status", ""))
+        start_iso = str(c.get("apply_start_date", ""))
+        if st not in ("접수중", "접수예정"):
+            st, start_iso = _determine_apply_status(
+                str(c.get("period", "")), today_dt, detail_start_iso=start_iso
+            )
+        enriched.append((st, start_iso, grp, c))
+
+    status_sections = (
+        ("접수중", "🟢", "신청중"),
+        ("접수예정", "📅", "신청예정"),
     )
 
-    track_totals: dict[str, int] = {}
-    for c in sorted_courses:
-        grp = _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
-        track_totals[grp] = track_totals.get(grp, 0) + 1
-
-    track_counters: dict[str, int] = {}
-
-    for c in sorted_courses:
-        grp = _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
-        spec = AGE_TRACK_SPECS.get(grp, AGE_TRACK_SPECS["전체"])
-        track_counters[grp] = track_counters.get(grp, 0) + 1
-        idx = track_counters[grp]
-        total = track_totals[grp]
-
-        title = _normalize_ws(str(c.get("title", "강좌명 미상")))
-        inst = _normalize_ws(str(c.get("institution", "")))
-        target = _normalize_ws(str(c.get("target", "")))
-        period = _normalize_ws(str(c.get("period", "")))
-        summary = _normalize_ws(str(c.get("summary", "")))
-        course_url = _normalize_course_url(str(c.get("url", "")))
-        if not course_url.startswith(("http://", "https://")):
-            course_url = BAEUMSOOP_LIST_URL
-        button_url = _build_kakao_button_url(course_url, web_url)
-
-        prefix = (
-            f"{spec['emoji']} [{spec['label']} {idx}/{total}] ({today_str})"
-            if idx == 1
-            else f"{spec['emoji']} [{spec['label']} {idx}/{total}]"
-        )
-        lines = [prefix, f"{idx}. {title}"]
-        meta = " | ".join(part for part in (inst, target) if part)
-        if meta:
-            lines.append(f"• {meta}")
-        if period and period != "홈페이지 확인":
-            lines.append(f"• 일정: {period}")
-        # 요약이 제목과 중복되지 않을 때만 표시
-        if summary and _title_fingerprint(summary) != _title_fingerprint(title):
-            lines.append(f"• {summary}")
-
-        body = "\n".join(lines)
-        link_line = f"🔗 {course_url}"
-        combined = f"{body}\n{link_line}"
-
-        if len(combined) <= KAKAO_TEXT_MAX_LEN:
-            messages.append(
-                {
-                    "text": combined,
-                    "url": button_url,
-                    "button_title": "신청 바로가기",
-                }
+    for status_key, status_emoji, status_label in status_sections:
+        sec_items = [row for row in enriched if row[0] == status_key]
+        if not sec_items:
+            continue
+        if status_key == "접수예정":
+            sec_items.sort(
+                key=lambda row: (row[1] or "9999-99-99", track_order.get(row[2], 3))
             )
         else:
-            # 200자 제한을 넘으면 강좌 요약과 신청 링크를 2개 메시지로 깔끔하게 분할
-            if len(body) > KAKAO_TEXT_MAX_LEN:
-                body = body[: KAKAO_TEXT_MAX_LEN - 1] + "…"
-            messages.append(
-                {
-                    "text": body,
-                    "url": button_url,
-                    "button_title": "신청 바로가기",
-                }
+            sec_items.sort(key=lambda row: track_order.get(row[2], 3))
+
+        total = len(sec_items)
+        for idx, (_, start_iso, grp, c) in enumerate(sec_items, start=1):
+            spec = AGE_TRACK_SPECS.get(grp, AGE_TRACK_SPECS["전체"])
+            title = _normalize_ws(str(c.get("title", "강좌명 미상")))
+            inst = _normalize_ws(str(c.get("institution", "")))
+            target = _normalize_ws(str(c.get("target", "")))
+            period = _normalize_ws(str(c.get("period", "")))
+            summary = _normalize_ws(str(c.get("summary", "")))
+            course_url = _normalize_course_url(str(c.get("url", "")))
+            if not course_url.startswith(("http://", "https://")):
+                course_url = BAEUMSOOP_LIST_URL
+            button_url = _build_kakao_button_url(course_url, web_url)
+
+            dday_tag = ""
+            if status_key == "접수예정" and start_iso:
+                try:
+                    diff = (date.fromisoformat(start_iso) - today_dt).days
+                    if diff > 0:
+                        dday_tag = f" D-{diff}"
+                except ValueError:
+                    pass
+
+            tag = f"{status_label}{dday_tag} · {grp}"
+            prefix = (
+                f"{status_emoji} [{tag} {idx}/{total}] ({today_str})"
+                if idx == 1
+                else f"{status_emoji} [{tag} {idx}/{total}]"
             )
-            link_msg = f"🔗 [{spec['label']} {idx}/{total}] 신청 링크\n{course_url}"
-            if len(link_msg) > 200:
-                link_msg = course_url[:200]
-            messages.append(
-                {
-                    "text": link_msg,
-                    "url": button_url,
-                    "button_title": "신청 바로가기",
-                }
-            )
+            lines = [prefix, f"{idx}. {title}"]
+            meta = " | ".join(part for part in (inst, target) if part)
+            if meta:
+                lines.append(f"• {meta}")
+            if period and period != "홈페이지 확인":
+                lines.append(f"• 일정: {period}")
+            # 요약이 제목과 중복되지 않을 때만 표시
+            if summary and _title_fingerprint(summary) != _title_fingerprint(title):
+                lines.append(f"• {summary}")
+
+            body = "\n".join(lines)
+            link_line = f"🔗 {course_url}"
+            combined = f"{body}\n{link_line}"
+            btn_title = "일정 확인하기" if status_key == "접수예정" else "신청 바로가기"
+
+            if len(combined) <= KAKAO_TEXT_MAX_LEN:
+                messages.append(
+                    {
+                        "text": combined,
+                        "url": button_url,
+                        "button_title": btn_title,
+                    }
+                )
+            else:
+                # 200자 제한을 넘으면 강좌 요약과 신청 링크를 2개 메시지로 깔끔하게 분할
+                if len(body) > KAKAO_TEXT_MAX_LEN:
+                    body = body[: KAKAO_TEXT_MAX_LEN - 1] + "…"
+                messages.append(
+                    {
+                        "text": body,
+                        "url": button_url,
+                        "button_title": btn_title,
+                    }
+                )
+                link_msg = f"🔗 [{tag} {idx}/{total}] 신청 링크\n{course_url}"
+                if len(link_msg) > 200:
+                    link_msg = course_url[:200]
+                messages.append(
+                    {
+                        "text": link_msg,
+                        "url": button_url,
+                        "button_title": btn_title,
+                    }
+                )
 
     messages.append(
         {
@@ -3278,12 +3476,14 @@ def main() -> int:
     # 신청기간이 지났거나 마감된 항목 제외 (텍스트 + 상세페이지 검증)
     final_courses = filter_expired_courses(final_courses, today_date)
 
+    cnt_open = sum(1 for c in final_courses if c.get("apply_status") != "접수예정")
+    cnt_upcoming = sum(1 for c in final_courses if c.get("apply_status") == "접수예정")
     cnt_6 = sum(1 for c in final_courses if c["age_group"] == "6~8세")
     cnt_11 = sum(1 for c in final_courses if c["age_group"] == "11~13세")
     cnt_all = sum(1 for c in final_courses if c["age_group"] == "전체")
     print(
         f"[요약] 최종 선별 신규 수업: 총 {len(final_courses)}건 "
-        f"(6~8세: {cnt_6}건 / 11~13세: {cnt_11}건 / 전체: {cnt_all}건)"
+        f"(신청중 {cnt_open}건 · 신청예정 {cnt_upcoming}건 | 6~8세: {cnt_6}건 / 11~13세: {cnt_11}건 / 전체: {cnt_all}건)"
     )
 
     # 공유용 웹페이지(docs/index.html, docs/courses.json) 갱신

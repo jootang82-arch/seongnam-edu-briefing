@@ -11,7 +11,7 @@
   - 구형 `.go.kr`/`.or.kr` SSL/TLS 호환(`@SECLEVEL=1`) 지원 및 유스센터 8개소 강좌 REST API(`scrape_snyouth_lectures`)·공지사항, 육아종합지원센터(`sneducare.or.kr` 부모교육·행사/요리쿡·목공놀이), 생태원·박물관·성남아트센터 직접 수집 경로 운영
   - **상세페이지 통합 검증(`_inspect_detail_page_info` / `filter_expired_courses`)**: 접수기간 만료·운영기간 종료·이미 개강한 개방형(`~ 마감 시`) 강좌·정원 마감(대기접수)·성인/영아 전용 강좌를 제외하고, 상세페이지 실제 모집 대상(학년·연령)에 맞춰 `target` 및 `age_group`(`6~8세` / `11~13세` / `전체`) 자동 교정 (`update_web_briefing` 실행 시 기존 아카이브 항목도 재검증)
   - **URL 정규화 및 카카오톡 버튼 리다이렉트**: `_normalize_course_url()`로 육아종합지원센터(`?seq=...`)·성남아트센터(`?edu_crs_mng_sn=...`)의 불필요한 빈 쿼리를 정리하고, `docs/go.html` 화이트리스트 리다이렉트를 통해 카카오 디벨로퍼스 Web 도메인 1개(`https://jootang82-arch.github.io`) 등록만으로 모든 기관의 '신청 바로가기' 버튼 이동 지원
-  - **공유용 웹페이지 생성(`update_web_briefing`)**: 실행 시 `docs/index.html`, `docs/courses.json`, `docs/go.html`, `docs/.nojekyll` 자동 갱신 (오늘 신규 + 최근 45일 이내 신청 가능 누적 수업, 만료 항목 자동 제거, `6~8세`/`11~13세`/`전체` 탭·검색·공유 버튼 지원)
+  - **공유용 웹페이지 생성(`update_web_briefing`)**: 실행 시 `docs/index.html`, `docs/courses.json`, `docs/go.html`, `docs/.nojekyll` 자동 갱신 (오늘 신규 + 최근 45일 이내 신청 가능·예정 누적 수업, 만료 항목 자동 제거, **`🟢 현재 신청중` / `📅 신청 예정(접수 전)` 섹션·상태 필터 분리** 및 `6~8세`/`11~13세`/`전체` 탭·검색·공유 버튼 지원)
   - 발송 기본값: 나 + 친구 동시 발송 (`KAKAO_SEND_MODE` 기본값 `both`, 친구 조회 실패 시 `me`로 자동 폴백, 웹페이지 공유 링크 포함, Actions 로그에서 친구 닉네임·UUID 마스킹)
   - CLI 옵션: `--dry-run`, `--ignore-seen`, `--send-empty`, `--build-web`, `--web-search`, `--to (me|friends|both)` 등 지원
 - `docs/`: GitHub Pages 정적 웹 브리핑 출력 디렉토리 (`index.html`, `courses.json`, `.nojekyll`)
@@ -51,6 +51,9 @@
   - `sneducare.or.kr`의 빈 쿼리(`conditional=&keyword=&`) 및 `snart.or.kr`의 `&search=...`를 제거하는 `_normalize_course_url()` 추가.
   - 카카오톡 '신청 바로가기' 버튼의 미등록 도메인 치환 문제를 해결하기 위해 허용된 성남시 공공기관 도메인만 검증·이동하는 `docs/go.html` 리다이렉트 생성 및 버튼 링크 연결.
   - 초등 전학년(1~6학년), 어린이·가족 전체 등 두 연령대 모두 참여 가능한 수업을 **`전체`** 트랙(카톡 `👨‍👩‍👧‍👦 [전체 추천]` / 웹페이지 `👨‍👩‍👧‍👦 전체` 탭·배지)으로 표시하도록 추가.
+- **2026-11-29 신청 예정(접수 전) 강좌 포함 및 신청중/신청예정 분리 완료**:
+  - `_determine_apply_status()` 및 상세페이지 접수 시작일 추출을 통해 `접수중`과 `접수예정`(신청기간 이전)을 자동 판별하고 매일 자동 전환되도록 구현.
+  - 웹페이지(`docs/index.html`)에 `🟢 현재 신청 중` / `📅 신청 예정 · 접수 전`(D-day 배지·시작일 빠른 순 정렬) 섹션 분리 및 상태 필터 탭 추가, 카카오톡 메시지도 `🟢 [신청중 · ...]` / `📅 [신청예정 D-N · ...]` 그룹으로 분리 발송하도록 개선.
 
 ## 4. 향후 확인 / 남은 작업
 - 카카오 디벨로퍼스 **내 애플리케이션 → 플랫폼 → Web 사이트 도메인**에 `https://jootang82-arch.github.io` 등록 (등록 완료 시 모든 기관의 카카오톡 '신청 바로가기' 버튼이 `docs/go.html`을 거쳐 정확한 페이지로 바로 이동).
