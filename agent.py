@@ -1,9 +1,10 @@
 """성남시 6~8세 / 11~13세 공공 교육·체험 수업 데일리 브리핑 에이전트.
 
 성남시 배움숲, 시립도서관 전체(어린이도서관 포함), 생태학습원(판교·맹산·에코성남·은행식물원),
-박물관, 청소년재단(수련관), 문화예술교육센터, 한국잡월드 등에서
+박물관, 유스센터 전체(판교·서현·정자·야탑·중원·수정·양지·은행), 육아종합지원센터,
+문화예술교육센터, 성남아트센터, 한국잡월드 등에서
 사전 신청해서 들을 수 있는 수업을 6~8세 / 11~13세 트랙으로 나눠 수집·요약하고
-카카오톡('나와의 채팅')으로 발송합니다.
+카카오톡 및 공유 웹페이지로 안내합니다.
 
 외부 패키지 설치 없이 Python 표준 라이브러리만으로 동작합니다.
 """
@@ -49,6 +50,8 @@ BAEUMSOOP_DETAIL_URL = (
     "https://sugang.seongnam.go.kr/ilms/learning/learningDetail.do?learning_id="
 )
 SNLIB_URL = "https://www.snlib.go.kr/"
+SNYOUTH_LECTURE_API_URL = "https://www.snyouth.or.kr/rest/lecture/list"
+SNYOUTH_LECTURE_DETAIL_URL = "https://www.snyouth.or.kr/fmcs/919?action=read"
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 PREFERRED_GEMINI_FALLBACKS = (
@@ -197,7 +200,7 @@ def _make_course_id(title: str, institution: str = "", url: str = "") -> str:
         return f"snlib:{snlib_match.group(1)}"
 
     generic_match = re.search(
-        r"(?:seq|idx|nttId|boardSeq|eduSeq|pgmSeq|lectureIdx|progrmNo|eduIdx)=([A-Za-z0-9_\-]+)",
+        r"(?:seq|idx|nttId|boardSeq|eduSeq|pgmSeq|lectureIdx|progrmNo|eduIdx|action-value)=([A-Za-z0-9_\-]+)",
         url_str,
         re.IGNORECASE,
     )
@@ -386,6 +389,9 @@ NON_CLASS_EXCLUDE_KEYWORDS = (
     "도서관달력",
     "로봇이란",
     "책드림",
+    "자유수영",
+    "보수교육",
+    "교직원",
 )
 
 # 정적 메뉴·마이페이지·달력 등 실제 수업 신청 글이 아닌 URL 패턴
@@ -436,21 +442,33 @@ CLASS_INCLUDE_KEYWORDS = (
     "신청",
 )
 
-# 성남시 공공 교육·체험 기관 전체 목록 (생태원·박물관·청소년·문화예술·도서관)
+# 성남시 공공 교육·체험 기관 전체 목록 (유스센터·육아종합지원센터·생태원·박물관·문화예술·도서관)
 PUBLIC_SOURCES: tuple[tuple[str, str, str], ...] = (
-    # 1) 생태원·자연·환경 교육기관
+    # 1) 유스센터 전체 공지사항 (실시간 강좌 접수 목록은 scrape_snyouth_lectures() REST API로 별도 수집)
+    ("유스센터", "판교유스센터 공지", "https://www.snyouth.or.kr/fmcs/123"),
+    ("유스센터", "서현유스센터 공지", "https://www.snyouth.or.kr/fmcs/73"),
+    ("유스센터", "정자유스센터 공지", "https://www.snyouth.or.kr/fmcs/98"),
+    ("유스센터", "야탑유스센터 공지", "https://www.snyouth.or.kr/fmcs/148"),
+    ("유스센터", "중원유스센터 공지", "https://www.snyouth.or.kr/fmcs/47"),
+    ("유스센터", "수정유스센터 공지", "https://www.snyouth.or.kr/fmcs/22"),
+    ("유스센터", "양지유스센터 공지", "https://www.snyouth.or.kr/fmcs/173"),
+    ("유스센터", "은행유스센터 공지", "https://www.snyouth.or.kr/fmcs/198"),
+    ("유스센터", "성남시청소년청년재단 공지", "https://www.snyouth.or.kr/fmcs/289"),
+    # 2) 성남시 육아종합지원센터 (부모·자녀 체험, 어린이극장, 요리쿡/목공놀이)
+    ("육아종합지원센터", "성남시 육아종합지원센터", "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/list.do"),
+    ("육아종합지원센터", "성남시 육아종합지원센터 요리·목공", "https://www.sneducare.or.kr/M001552/S001/fw/edu/cook/list.do"),
+    # 3) 생태원·자연·환경 교육기관
     ("생태원", "판교환경생태학습원", "https://ppark.seongnam.go.kr:10013/community/noticeList"),
     ("생태원", "맹산환경생태학습원", "https://mpark.seongnam.go.kr:10003/main.php?menugrp=040100&master=bbs&act=list&master_sid=3"),
     ("생태원", "맹산환경생태학습원 예약", "https://mpark.seongnam.go.kr:10003/main.php?menugrp=020101&master=reserve&act=list"),
     ("생태원", "에코성남(탄천습지생태원)", "https://eco.seongnam.go.kr/"),
     ("생태원", "성남시 은행식물원", "https://epark.seongnam.go.kr:10010/"),
-    # 2) 박물관·청소년·문화예술·직업체험 공공기관
+    # 4) 박물관·문화예술·직업체험 공공기관
     ("박물관", "성남시 박물관", "https://museum.seongnam.go.kr/shm/contents/shm-ingProgram.do"),
-    ("청소년", "성남시청소년청년재단", "https://www.snyouth.or.kr/fmcs/1"),
     ("문화예술", "성남문화예술교육센터(꿈꾸는예술터)", "https://www.snarte.or.kr/"),
     ("문화예술", "성남아트센터 교육신청", "https://www.snart.or.kr/main/education/list.do"),
     ("직업체험", "한국잡월드", "https://www.koreajobworld.or.kr/"),
-    # 3) 성남시 공공도서관 (어린이도서관 포함 전체)
+    # 5) 성남시 공공도서관 (어린이도서관 포함 전체)
     ("도서관", "성남시 도서관 통합", "https://www.snlib.go.kr/"),
     ("도서관", "판교어린이도서관", "https://www.snlib.go.kr/cpg/index.do"),
     ("도서관", "중원어린이도서관", "https://www.snlib.go.kr/cjw/index.do"),
@@ -513,15 +531,24 @@ def _scrape_single_public_site(category: str, label: str, site_url: str) -> list
     parser.feed(html)
 
     for block in parser.blocks:
-        # 링크가 3개 이상 묶인 블록은 상단/사이드 네비게이션 메뉴 컨테이너이므로 제외
+        # 첨부파일 미리보기/다운로드 아이콘 링크는 본문 링크 개수 판정에서 제외
         valid_hrefs = [
-            h for h in dict.fromkeys(block["hrefs"]) if not h.lower().startswith("javascript:")
+            h
+            for h in dict.fromkeys(block["hrefs"])
+            if not h.lower().startswith("javascript:")
+            and not any(
+                skip in h.lower()
+                for skip in ("/file/preview/", "/file/docpreview/", "/file/download/")
+            )
         ]
+        # 링크가 3개 이상 묶인 블록은 상단/사이드 네비게이션 메뉴 컨테이너이므로 제외
         if len(valid_hrefs) > 2:
             continue
 
         text = block["text"]
         if len(text) < 12 or len(text) > 300:
+            continue
+        if re.search(r"(?:^|\s)(?:마감|종료|접수마감|모집마감|접수종료)$", text):
             continue
         if any(ex in text for ex in NON_CLASS_EXCLUDE_KEYWORDS):
             continue
@@ -552,17 +579,188 @@ def _scrape_single_public_site(category: str, label: str, site_url: str) -> list
     return items
 
 
+def _fmt_yyyymmdd(val: str) -> str:
+    digits = re.sub(r"[^0-9]", "", val or "")
+    if len(digits) == 8:
+        return f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}"
+    return digits
+
+
+def scrape_snyouth_lectures() -> list[dict]:
+    """성남시청소년청년재단 산하 전체 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행) 강좌 REST API를 수집합니다."""
+    today_yyyymmdd = datetime.now(KST).strftime("%Y%m%d")
+    adult_only_kw = (
+        "(성인)",
+        "성인전용",
+        "성인 전용",
+        "만19세",
+        "시니어",
+        "경로",
+        "어르신",
+        "실버",
+        "지도사 양성",
+        "지도사양성",
+        "강사양성",
+        "강사 양성",
+        "임산부",
+        "태교",
+    )
+    queries = (
+        ("02", "R", 25),  # 초등 접수중
+        ("02", "W", 10),  # 초등 준비중
+        ("01", "R", 15),  # 유아 접수중
+        ("01", "W", 8),   # 유아 준비중
+        ("03", "R", 15),  # 중등 접수중
+        ("03", "W", 8),   # 중등 준비중
+    )
+
+    def _fetch_one(target_code: str, status_code: str, page_size: int) -> list[dict]:
+        params = urllib.parse.urlencode(
+            {
+                "company_code": "",
+                "value_condition": f";;;;;;{target_code};1;;;",
+                "search_type": "R",
+                "category_level": "0",
+                "search_status": status_code,
+                "page": "1",
+                "page_size": str(page_size),
+            }
+        )
+        url = f"{SNYOUTH_LECTURE_API_URL}?{params}"
+        try:
+            raw = fetch_html(url, timeout=12)
+            data = json.loads(raw)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    raw_rows: list[dict] = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [
+            pool.submit(_fetch_one, t_code, s_code, p_size)
+            for t_code, s_code, p_size in queries
+        ]
+        for fut in as_completed(futures):
+            try:
+                raw_rows.extend(fut.result())
+            except Exception:
+                continue
+
+    items: list[dict] = []
+    seen_ids: set[str] = set()
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        comcd = _normalize_ws(str(row.get("comcd", "")))
+        comnm = _normalize_ws(str(row.get("comnm", ""))) or "성남시 유스센터"
+        class_cd = _normalize_ws(str(row.get("class_cd", "")))
+        class_nm = _normalize_ws(str(row.get("class_nm", "")))
+        if not comcd or not class_cd or not class_nm:
+            continue
+
+        status = _normalize_ws(str(row.get("status", ""))).upper()
+        if status == "E":
+            continue
+        sdate = re.sub(r"[^0-9]", "", str(row.get("receive_sdate", "")))
+        edate = re.sub(r"[^0-9]", "", str(row.get("receive_edate", "")))
+        if len(edate) == 8 and edate < today_yyyymmdd:
+            continue
+
+        try:
+            capa = int(row.get("capa") or 0)
+            reg_person = int(row.get("reg_person") or 0)
+        except (TypeError, ValueError):
+            capa, reg_person = 0, 0
+        if status == "R" and capa > 0 and reg_person >= capa:
+            continue
+
+        target_age = _normalize_ws(str(row.get("target_age_name", "")))
+        combined_check = f"{class_nm} {target_age}"
+        if any(ex in combined_check for ex in NON_CLASS_EXCLUDE_KEYWORDS):
+            continue
+        if any(ak in class_nm for ak in adult_only_kw):
+            continue
+        if target_age in ("성인", "만19세~", "만 19세~", "시니어", "경로", "어르신"):
+            continue
+
+        cid = f"snyouth:{comcd}:{class_cd}"
+        if cid in seen_ids:
+            continue
+        seen_ids.add(cid)
+
+        status_label = "접수중" if status == "R" else ("접수예정" if status == "W" else "")
+        period_str = (
+            f"{_fmt_yyyymmdd(sdate)}~{_fmt_yyyymmdd(edate)}"
+            if len(sdate) == 8 and len(edate) == 8
+            else (_fmt_yyyymmdd(edate) if len(edate) == 8 else "")
+        )
+        day_nm = _normalize_ws(str(row.get("train_day_nm", "")))
+        stime = _normalize_ws(str(row.get("train_stime", "")))
+        etime = _normalize_ws(str(row.get("train_etime", "")))
+        time_str = f"{day_nm} {stime}~{etime}".strip() if (day_nm or stime) else ""
+        fee = _normalize_ws(str(row.get("course_fee", "")))
+        fee_str = f"수강료 {fee}원" if fee and fee != "0" else ("무료" if fee == "0" else "")
+
+        parts = [class_nm, f"기관: {comnm}"]
+        if target_age:
+            parts.append(f"대상: {target_age}")
+        if period_str:
+            parts.append(f"접수기간: {period_str}" + (f"({status_label})" if status_label else ""))
+        elif status_label:
+            parts.append(status_label)
+        if time_str:
+            parts.append(f"수업: {time_str}")
+        if fee_str:
+            parts.append(fee_str)
+        if capa > 0:
+            parts.append(f"신청 {reg_person}/{capa}명")
+
+        detail_url = (
+            f"{SNYOUTH_LECTURE_DETAIL_URL}"
+            f"&comcd={urllib.parse.quote(comcd)}"
+            f"&classcd={urllib.parse.quote(class_cd)}"
+            f"&type=R"
+        )
+        items.append(
+            {
+                "id": cid,
+                "category": "유스센터",
+                "source": comnm,
+                "raw_text": " | ".join(parts),
+                "url": detail_url,
+            }
+        )
+
+    return items
+
+
 def scrape_public_sites() -> list[dict]:
-    """성남시 생태원·박물관·청소년재단·문화예술·도서관 전체를 병렬 수집합니다."""
+    """성남시 유스센터·육아종합지원센터·생태원·박물관·문화예술·도서관 전체를 병렬 수집합니다."""
     by_category: dict[str, list[dict]] = {}
     seen_keys: set[str] = set()
     seen_titles: set[str] = set()
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    def _add_item(cat: str, item: dict) -> None:
+        fp = _title_fingerprint(item["raw_text"])
+        if item["id"] in seen_keys or (fp and fp in seen_titles):
+            return
+        seen_keys.add(item["id"])
+        if fp:
+            seen_titles.add(fp)
+        by_category.setdefault(cat, []).append(item)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        snyouth_future = pool.submit(scrape_snyouth_lectures)
         future_map = {
             pool.submit(_scrape_single_public_site, cat, label, url): (cat, label)
             for cat, label, url in PUBLIC_SOURCES
         }
+        try:
+            for item in snyouth_future.result():
+                _add_item("유스센터", item)
+        except Exception:
+            pass
+
         for future in as_completed(future_map):
             cat, _ = future_map[future]
             try:
@@ -570,16 +768,10 @@ def scrape_public_sites() -> list[dict]:
             except Exception:
                 continue
             for item in site_items:
-                fp = _title_fingerprint(item["raw_text"])
-                if item["id"] in seen_keys or (fp and fp in seen_titles):
-                    continue
-                seen_keys.add(item["id"])
-                if fp:
-                    seen_titles.add(fp)
-                by_category.setdefault(cat, []).append(item)
+                _add_item(cat, item)
 
     # 특정 기관(도서관)에만 쏠리지 않도록 카테고리별 라운드로빈으로 균형 배치
-    cat_order = ["생태원", "박물관", "청소년", "문화예술", "직업체험", "도서관"]
+    cat_order = ["유스센터", "육아종합지원센터", "생태원", "박물관", "문화예술", "직업체험", "도서관"]
     ordered_cats = [c for c in cat_order if c in by_category] + [
         c for c in by_category if c not in cat_order
     ]
@@ -1058,6 +1250,7 @@ def filter_and_summarize_rule_based(
         "노인",
         "실버",
         "영유아",
+        "[영아]",
         "베이비",
         "임산부",
         "태교",
@@ -1167,18 +1360,20 @@ def filter_and_summarize_with_gemini(
         f"   - `{t}`: {AGE_TRACK_SPECS[t]['desc']}" for t in target_tracks
     )
     prompt = f"""오늘은 {today_str} (한국 시간)입니다.
-아래는 성남시 공공기관(도서관, 생태학습원, 식물원, 박물관, 청소년재단, 문화예술교육센터, 잡월드 등)에서 수집한 후보 데이터입니다.
+아래는 성남시 공공기관(유스센터 전체, 육아종합지원센터, 도서관, 생태학습원, 식물원, 박물관, 문화예술교육센터, 아트센터, 잡월드 등)에서 수집한 후보 데이터입니다.
 
 [엄격한 선별 기준]
 1. **사전 신청(수강신청/참가예약/접수)을 통해 직접 참여해 듣는 수업·강좌·교실·특강·체험 교육 프로그램**만 선별하세요.
 2. **절대 제외 항목 (하나라도 해당하면 무조건 탈락)**:
-   - 열람실·자료실 좌석/개방/이용시간/휴관/개관 안내
-   - 단순 관람·전시·시설 이용 안내 (사전 신청하는 교육 수업이 아닌 경우)
-   - 도서 대출·반납·희망도서·신착도서·시설공사·주차·채용·강사모집·입찰 공지
-   - 성인 전용, 시니어 전용, 0~5세 영유아 전용
+   - 열람실·자료실 좌석/개방/이용시간/휴관/개관 안내, 자유수영 등 단순 시설 이용
+   - 단순 관람·전시·시설 이용 안내 (사전 신청하는 교육·체험·인형극 수업이 아닌 경우)
+   - 도서 대출·반납·희망도서·신착도서·시설공사·주차·채용·강사모집·입찰·보육교직원 교육 공지
+   - 성인 전용, 시니어 전용, 0~5세 영아 전용([영아])
    - 신청기간(접수기간)이 오늘({today_str}) 이전으로 이미 지났거나 마감·종료된 수업
 3. 선별한 수업은 아래 요청된 연령 트랙 중 더 알맞은 쪽으로 정확히 분류하세요(각 트랙당 최대 4건):
 {tracks_desc}
+   - 육아종합지원센터의 [유아]/2020년생(만 6세) 포함 부모자녀체험·어린이극장·요리쿡·목공놀이는 `6~8세` 트랙으로 선별하세요.
+   - 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행) 강좌는 대상 학년/연령에 맞춰 `6~8세` 또는 `11~13세`로 분류하세요.
 4. 입력 데이터에 있는 사실과 URL만 사용하고, 없는 정보는 추측하지 마세요(불명확하면 "홈페이지 확인").
 5. 아래 JSON 스키마로만 응답하세요. 적합한 수업이 없으면 `{{"courses": []}}`를 반환하세요.
 
@@ -1227,14 +1422,16 @@ def discover_via_gemini_search(
 
         if track == "6~8세":
             priority_orgs = (
-                "성남시 배움숲(sugang.seongnam.go.kr), 판교어린이도서관/중원어린이도서관 등 성남시 시립도서관(snlib.go.kr), "
+                "성남시 배움숲(sugang.seongnam.go.kr), 성남시 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행, snyouth.or.kr), "
+                "성남시 육아종합지원센터(부모자녀체험·어린이극장·요리쿡·목공놀이, sneducare.or.kr), "
+                "판교어린이도서관/중원어린이도서관 등 성남시 시립도서관(snlib.go.kr), "
                 "판교환경생태학습원(ppark.seongnam.go.kr), 맹산환경생태학습원(mpark.seongnam.go.kr), "
                 "에코성남/탄천습지생태원(eco.seongnam.go.kr), 은행식물원, 판교박물관(museum.seongnam.go.kr), "
                 "성남문화예술교육센터 꿈꾸는예술터(snarte.or.kr), 한국잡월드 어린이체험관"
             )
         else:
             priority_orgs = (
-                "성남시 배움숲(sugang.seongnam.go.kr), 성남시청소년재단 청소년수련관(분당판교·정자·야탑·서현·중원·수정, snyouth.or.kr), "
+                "성남시 배움숲(sugang.seongnam.go.kr), 성남시 유스센터 전체(판교·서현·정자·야탑·중원·수정·양지·은행, snyouth.or.kr), "
                 "성남시 시립도서관(snlib.go.kr), 판교환경생태학습원/맹산환경생태학습원/에코성남(eco.seongnam.go.kr), "
                 "판교박물관/성남시박물관(museum.seongnam.go.kr), 성남문화예술교육센터/성남아트센터(snarte.or.kr, snart.or.kr), "
                 "한국잡월드 청소년체험관/메카이브(koreajobworld.or.kr)"
@@ -1657,7 +1854,7 @@ def _render_web_briefing_html(payload: dict) -> str:
         <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 ({count_11})</button>
       </div>
       <div class="search-box">
-        <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 도서관, 생태, 코딩)" />
+        <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 유스센터, 육아, 도서관, 생태)" />
       </div>
     </section>
 
@@ -1668,7 +1865,7 @@ def _render_web_briefing_html(payload: dict) -> str:
     </div>
 
     <footer>
-      수집 대상: 성남시 배움숲 · 시립도서관(어린이도서관 포함) · 판교/맹산환경생태학습원 · 성남시 박물관 · 성남시청소년청년재단 · 성남문화예술교육센터 · 성남아트센터<br />
+      수집 대상: 성남시 배움숲 · 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행) · 성남시 육아종합지원센터 · 시립도서관(어린이도서관 포함) · 판교/맹산환경생태학습원 · 성남시 박물관 · 성남문화예술교육센터 · 성남아트센터<br />
       ※ 선착순 조기 마감이나 일정 변경이 있을 수 있으니 신청 전 기관 홈페이지에서 최종 내용을 확인해 주세요.
     </footer>
   </div>
