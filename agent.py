@@ -192,11 +192,118 @@ def _clean_post_title(raw: str) -> tuple[str, str]:
     return text, found_date
 
 
+_TITLE_STOPWORDS = frozenset(
+    {
+        "성남시",
+        "성남",
+        "도서관",
+        "어린이도서관",
+        "판교어린이도서관",
+        "중원어린이도서관",
+        "중앙도서관",
+        "분당도서관",
+        "유스센터",
+        "육아종합지원센터",
+        "성남시육아종합지원센터",
+        "성남미디어센터",
+        "모집",
+        "안내",
+        "수강생",
+        "참가자",
+        "프로그램",
+        "교육",
+        "체험",
+        "특강",
+        "정규강좌",
+        "강좌",
+        "수업",
+        "어린이",
+        "초등",
+        "유아",
+        "청소년",
+        "전체연령",
+        "전체",
+        "2025",
+        "2026",
+        "2027",
+        "2025년",
+        "2026년",
+        "2027년",
+    }
+)
+
+
+def _strip_round_markers(text: str) -> str:
+    """제목 앞뒤의 회차·기수·연령 말머리(예: '1회차', '[전체연령]', '만들기1')를 제거합니다."""
+    s = _normalize_ws(text)
+    s = re.sub(r"^\[?\s*전체연령\s*\]?\s*", "", s)
+    # 목록 번호 + 회차/차수/기수/부 제거 (예: '1 2회차 ...', '1회차 ...', '1~2차')
+    s = re.sub(r"^(?:\d+\s+)?\d+\s*(?:회차|회|차시|차|기|부)\s*", "", s)
+    s = re.sub(r"\s*\d+\s*(?:회차|회|차시|차|기|부)\b", " ", s)
+    return _normalize_ws(s)
+
+
 def _title_fingerprint(title: str) -> str:
     """유사·중복 제목 판별용 정규화 키를 생성합니다."""
-    cleaned, _ = _clean_post_title(title)
+    cleaned, _ = _clean_post_title(_strip_round_markers(title))
+    # 끝자리 순번(예: '쿠키만들기1' vs '쿠키만들기2') 제거
+    cleaned = re.sub(r"([가-힣A-Za-z])[1-9]\b", r"\1", cleaned)
     compact = re.sub(r"[^0-9A-Za-z가-힣]", "", cleaned).lower()
     return compact[:22]
+
+
+def _extract_title_tokens(title: str) -> set[str]:
+    """중복 강좌 판별을 위해 제목에서 핵심 단어 토큰 집합을 추출합니다."""
+    s = _strip_round_markers(title)
+    s = re.sub(r"[^0-9A-Za-z가-힣\s]", " ", s)
+    tokens: set[str] = set()
+    for raw_tok in s.split():
+        tok = re.sub(r"([가-힣A-Za-z])[1-9]$", r"\1", raw_tok).lower()
+        if len(tok) < 2 or tok.isdigit() or tok in _TITLE_STOPWORDS:
+            continue
+        tokens.add(tok)
+    return tokens
+
+
+def _course_org_key(course: dict) -> str:
+    inst = re.sub(r"\s+", "", str(course.get("institution", "") or course.get("source", ""))).lower()
+    url = str(course.get("url", ""))
+    host = urllib.parse.urlsplit(url).netloc.lower() if url.startswith(("http://", "https://")) else ""
+    return inst or host
+
+
+def _is_similar_course(c1: dict, c2: dict) -> bool:
+    """같은 기관의 1·2회차 또는 제목만 약간 다르게 요약된 동일 강좌 여부를 판별합니다."""
+    org1 = _course_org_key(c1)
+    org2 = _course_org_key(c2)
+    url1 = str(c1.get("url", ""))
+    url2 = str(c2.get("url", ""))
+    host1 = urllib.parse.urlsplit(url1).netloc.lower() if url1.startswith(("http://", "https://")) else ""
+    host2 = urllib.parse.urlsplit(url2).netloc.lower() if url2.startswith(("http://", "https://")) else ""
+    same_org = (org1 and org1 == org2) or (host1 and host1 == host2)
+    if not same_org:
+        return False
+
+    t1 = _extract_title_tokens(str(c1.get("title", "") or c1.get("raw_text", "")))
+    t2 = _extract_title_tokens(str(c2.get("title", "") or c2.get("raw_text", "")))
+    if not t1 or not t2:
+        return False
+    if t1 == t2:
+        return True
+    overlap = t1 & t2
+    if len(overlap) >= 2 and (len(overlap) / min(len(t1), len(t2))) >= 0.5:
+        return True
+    return False
+
+
+def _format_display_title(title: str, age_group: str) -> str:
+    """대상 연령이 '전체'인 강좌는 제목에 '[전체연령]' 표기를 일관되게 붙입니다."""
+    cleaned = _normalize_ws(title)
+    cleaned = re.sub(r"\s*~\s*20\d{2}-\d{2}-\d{2}\s*…?\s*$", "", cleaned)
+    cleaned = re.sub(r"^\[?\s*전체연령\s*\]?\s*", "", cleaned)
+    if age_group == "전체" and "전체연령" not in cleaned:
+        return f"[전체연령] {cleaned}"
+    return cleaned
 
 
 def _make_course_id(title: str, institution: str = "", url: str = "") -> str:
@@ -511,8 +618,8 @@ AGE_TRACK_SPECS: dict[str, dict[str, str]] = {
     },
     "전체": {
         "emoji": "👨‍👩‍👧‍👦",
-        "label": "전체 추천",
-        "desc": "6~8세와 11~13세 모두 참여 가능한 공통 수업 (예: 초등 전학년 1~6학년, 어린이·가족 전체, 전연령)",
+        "label": "전체연령 추천",
+        "desc": "6~8세와 11~13세 모두 참여 가능한 공통 수업 (예: 초등 전학년 1~6학년, 어린이·가족 전체, 전체연령)",
     },
 }
 
@@ -1326,8 +1433,10 @@ def _classify_target_text(
         if not has_child_in_body:
             return "", True, "성인/직장인 전용 강좌"
 
-    # 2) '기타 (전체)' / '성인' / '일반인' 등 아동 언급 없는 성인/일반 강좌 제외
-    if t and re.fullmatch(r"(?:기타\s*\(?전체\)?|성인.*|일반인?|만\s*19세.*|청년.*)", t):
+    # 2) '기타 (전체)' / '전체' / '전체연령'은 전체연령 트랙으로 분류, 명백한 성인/일반인 전용은 제외
+    if t and re.fullmatch(r"(?:기타\s*\(?전체\)?|전체\s*연령?|전연령)", t):
+        return "전체", False, ""
+    if t and re.fullmatch(r"(?:성인.*|일반인?|만\s*19세.*|청년.*)", t):
         has_child_in_body = bool(
             _CHILD_GRADE_RANGE_RE.search(main_body)
             or _CHILD_GRADE_MIN_RE.search(main_body)
@@ -1627,6 +1736,9 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
         if any(kw in period for kw in ("대기접수", "관심항목 추가 대")):
             print(f"[정원마감 제외] {title} ({period[:40]})")
             continue
+        if "관심항목" in period:
+            period = _normalize_ws(re.sub(r"관심항목.*$", "", period))
+            course["period"] = period
         # '공고 2026-11-05' 같은 등록일은 마감일이 아니므로 period 검사 시 제외
         period_for_check = "" if period.startswith("공고 ") else period
         combined = " | ".join(p for p in (title, period_for_check, summary) if p)
@@ -1675,6 +1787,8 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
             course["period"] = extracted_period[:48]
 
         extracted_target = str(info.get("target", ""))
+        if extracted_target and re.fullmatch(r"기타\s*\(?전체\)?", extracted_target):
+            extracted_target = "전체연령"
         cur_target = _normalize_ws(str(course.get("target", "")))
         if extracted_target and (
             cur_target in placeholder_targets or cur_target.endswith("수준")
@@ -1691,6 +1805,8 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
             course["age_group"] = inferred_age
             if extracted_target:
                 course["target"] = extracted_target[:48]
+            elif inferred_age == "전체" and cur_target.endswith("수준"):
+                course["target"] = "전체연령"
 
         apply_status, apply_start_iso = _determine_apply_status(
             str(course.get("period", "")),
@@ -1846,7 +1962,8 @@ def filter_and_summarize_with_gemini(
    - 신청기간(접수기간)이 오늘({today_str}) 이전으로 이미 지났거나 마감·종료된 수업
 3. 선별한 수업은 아래 요청된 연령 트랙 중 가장 알맞은 쪽으로 정확히 분류하세요(각 트랙당 최대 4건):
 {tracks_desc}
-   - 초등 전학년(1~6학년), 어린이·가족 전체, 전연령 등 6~8세와 11~13세 **모두** 참여 가능한 수업은 반드시 `전체`로 분류하세요.
+   - 초등 전학년(1~6학년), 어린이·가족 전체, 전연령, 기타(전체) 등 6~8세와 11~13세 **모두** 참여 가능한 수업은 반드시 `전체`로 분류하고 `target`에 `전체연령`을 명시하세요.
+   - 같은 기관의 1회차/2회차·1반/2반 등 동일 강좌·공연은 대표 1건만 선별하고 중복 선별하지 마세요.
    - 육아종합지원센터의 [유아]/2020년생(만 6세) 포함 부모자녀체험·어린이극장·요리쿡·목공놀이는 `6~8세` 트랙으로 선별하세요.
    - 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행) 강좌는 대상 학년/연령에 맞춰 `6~8세`, `11~13세`, 또는 `전체`로 분류하세요.
 4. 입력 데이터에 있는 사실과 URL만 사용하고, 없는 정보는 추측하지 마세요(불명확하면 "홈페이지 확인").
@@ -2358,7 +2475,7 @@ def _render_web_briefing_html(payload: dict) -> str:
         <div class="stat"><span class="val">{count_upcoming}건</span><span class="lbl">📅 신청 예정</span></div>
         <div class="stat"><span class="val">{count_6}건</span><span class="lbl">🐣 6~8세</span></div>
         <div class="stat"><span class="val">{count_11}건</span><span class="lbl">🚀 11~13세</span></div>
-        <div class="stat"><span class="val">{count_all}건</span><span class="lbl">👨‍👩‍👧‍👦 전체</span></div>
+        <div class="stat"><span class="val">{count_all}건</span><span class="lbl">👨‍👩‍👧‍👦 전체연령</span></div>
       </div>
       <div class="updated-badge">🕒 최종 업데이트: {updated_at} (신청기간 만료 항목 자동 제외 · 접수 전 예정 강좌 포함)</div>
     </header>
@@ -2380,7 +2497,7 @@ def _render_web_briefing_html(payload: dict) -> str:
           <button class="tab" type="button" data-filter="today">✨ 오늘 신규 ({today_new_count})</button>
           <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 ({count_6})</button>
           <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 ({count_11})</button>
-          <button class="tab" type="button" data-filter="전체">👨‍👩‍👧‍👦 전체 ({count_all})</button>
+          <button class="tab" type="button" data-filter="전체">👨‍👩‍👧‍👦 전체연령 ({count_all})</button>
         </div>
       </div>
     </section>
@@ -2446,8 +2563,12 @@ def _render_web_briefing_html(payload: dict) -> str:
           c.age_group === "6~8세"
             ? '<span class="badge badge-young">🐣 6~8세</span>'
             : c.age_group === "전체"
-              ? '<span class="badge badge-all">👨‍👩‍👧‍👦 전체</span>'
+              ? '<span class="badge badge-all">👨‍👩‍👧‍👦 전체연령</span>'
               : '<span class="badge badge-older">🚀 11~13세</span>';
+        const displayTitle =
+          c.age_group === "전체" && !String(c.title || "").includes("전체연령")
+            ? "[전체연령] " + String(c.title || "")
+            : String(c.title || "");
         const newBadge = c.is_new_today
           ? '<span class="badge badge-new">NEW 오늘</span>'
           : "";
@@ -2465,7 +2586,7 @@ def _render_web_briefing_html(payload: dict) -> str:
         return (
           '<article class="card">' +
             '<div class="badges">' + statusBadge + trackBadge + newBadge + instBadge + "</div>" +
-            '<h2 class="card-title">' + esc(c.title) + "</h2>" +
+            '<h2 class="card-title">' + esc(displayTitle) + "</h2>" +
             '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
             '<div class="card-footer">' +
               '<span class="seen-date">' + seenLabel + "</span>" +
@@ -2733,14 +2854,17 @@ def update_web_briefing(
             title, str(raw_c.get("institution", "")), url
         )
         fp = _title_fingerprint(title)
+        inst_clean = _normalize_ws(str(raw_c.get("institution", "")))
+        probe = {"title": title, "institution": inst_clean, "url": url}
         if (
             cid in seen_ids
             or (url != BAEUMSOOP_LIST_URL and url in seen_urls)
             or (fp and fp in seen_fps)
+            or any(_is_similar_course(probe, prev) for prev in merged)
         ):
             return
 
-        period = _normalize_ws(str(raw_c.get("period", "")))
+        period = _normalize_ws(re.sub(r"관심항목.*$", "", str(raw_c.get("period", ""))))
         summary = _normalize_ws(str(raw_c.get("summary", "")))
         if summary and _title_fingerprint(summary) == fp:
             summary = ""
@@ -2771,6 +2895,14 @@ def update_web_briefing(
             today,
             detail_start_iso=_normalize_ws(str(raw_c.get("apply_start_date", ""))),
         )
+        display_title = _format_display_title(title, grp)
+        target_clean = _normalize_ws(str(raw_c.get("target", "")))
+        if grp == "전체" and (
+            not target_clean
+            or re.fullmatch(r"(?:전체|기타\s*\(?전체\)?)", target_clean)
+            or target_clean.endswith("수준")
+        ):
+            target_clean = "전체연령"
 
         merged.append(
             {
@@ -2778,9 +2910,9 @@ def update_web_briefing(
                 "age_group": grp,
                 "apply_status": apply_status,
                 "apply_start_date": apply_start_iso,
-                "title": title,
-                "institution": _normalize_ws(str(raw_c.get("institution", ""))),
-                "target": _normalize_ws(str(raw_c.get("target", ""))),
+                "title": display_title,
+                "institution": inst_clean,
+                "target": target_clean,
                 "period": period or "홈페이지 확인",
                 "summary": summary,
                 "url": url,
@@ -2904,10 +3036,13 @@ def format_briefing_messages(
 
         total = len(sec_items)
         for idx, (_, start_iso, grp, c) in enumerate(sec_items, start=1):
-            spec = AGE_TRACK_SPECS.get(grp, AGE_TRACK_SPECS["전체"])
-            title = _normalize_ws(str(c.get("title", "강좌명 미상")))
+            title = _format_display_title(str(c.get("title", "강좌명 미상")), grp)
             inst = _normalize_ws(str(c.get("institution", "")))
             target = _normalize_ws(str(c.get("target", "")))
+            if grp == "전체" and (
+                not target or re.fullmatch(r"(?:전체|기타\s*\(?전체\)?)", target)
+            ):
+                target = "전체연령"
             period = _normalize_ws(str(c.get("period", "")))
             summary = _normalize_ws(str(c.get("summary", "")))
             course_url = _normalize_course_url(str(c.get("url", "")))
@@ -2924,7 +3059,8 @@ def format_briefing_messages(
                 except ValueError:
                     pass
 
-            tag = f"{status_label}{dday_tag} · {grp}"
+            grp_label = "전체연령" if grp == "전체" else grp
+            tag = f"{status_label}{dday_tag} · {grp_label}"
             prefix = (
                 f"{status_emoji} [{tag} {idx}/{total}] ({today_str})"
                 if idx == 1
@@ -3456,11 +3592,17 @@ def main() -> int:
             raw_url,
         )
         fp = _title_fingerprint(title)
+        probe = {
+            "title": title,
+            "institution": str(course.get("institution", "")),
+            "url": raw_url,
+        }
         if (
             cid in seen_set
             or cid in added_ids
             or (raw_url and raw_url != BAEUMSOOP_LIST_URL and raw_url in added_urls)
             or (fp and fp in added_fps)
+            or any(_is_similar_course(probe, prev) for prev in final_courses)
         ):
             continue
         added_ids.add(cid)
@@ -3470,11 +3612,15 @@ def main() -> int:
             added_fps.add(fp)
         course["id"] = cid
         course["age_group"] = grp
+        course["title"] = _format_display_title(title, grp)
         course["url"] = raw_url if raw_url.startswith(("http://", "https://")) else BAEUMSOOP_LIST_URL
         final_courses.append(course)
 
     # 신청기간이 지났거나 마감된 항목 제외 (텍스트 + 상세페이지 검증)
     final_courses = filter_expired_courses(final_courses, today_date)
+    # 상세페이지 대상 교정으로 '전체'로 변경된 항목 제목에도 '[전체연령]' 반영
+    for c in final_courses:
+        c["title"] = _format_display_title(str(c.get("title", "")), str(c.get("age_group", "")))
 
     cnt_open = sum(1 for c in final_courses if c.get("apply_status") != "접수예정")
     cnt_upcoming = sum(1 for c in final_courses if c.get("apply_status") == "접수예정")
