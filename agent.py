@@ -2971,41 +2971,70 @@ def update_web_briefing(
     return payload
 
 
+def _truncate_text(text: str, max_len: int) -> str:
+    """지정된 길이를 초과하면 말줄임표(…)로 깔끔하게 자릅니다."""
+    if max_len <= 0:
+        return ""
+    if len(text) <= max_len:
+        return text
+    if max_len == 1:
+        return "…"
+    return text[: max_len - 1].rstrip() + "…"
+
+
 def format_briefing_messages(
     courses: list[dict],
     today_str: str,
     *,
     refresh_token_rotated: bool = False,
+    web_summary: dict | None = None,
 ) -> list[dict]:
-    """강좌별 신청 링크를 포함해 카카오톡 200자 제한에 맞춘 메시지 목록을 생성합니다.
+    """오늘의 브리핑 요약과 웹페이지 링크를 담은 단일 카카오톡 메시지를 생성합니다.
 
-    각 반환 항목은 {"text": str, "url": str, "button_title": str} 형태이며,
-    글자 수가 195자를 넘으면 요약 메시지와 신청 링크 메시지로 자동 분할합니다.
+    카카오톡 기본 텍스트 템플릿 200자 제한 내에서 웹페이지 링크가 잘리지 않도록
+    본문 길이를 자동 조절하며, 항상 1개의 메시지만 반환합니다.
     """
     web_url = get_web_briefing_url()
+    footer = f"🌐 전체 보기\n{web_url}"
+    if refresh_token_rotated:
+        footer += "\n⚠️ 카카오 토큰 갱신 필요"
+
+    max_body_len = KAKAO_TEXT_MAX_LEN - len(footer) - 1  # 본문과 푸터 사이 개행 1자
+
     if not courses:
-        msg = (
-            f"📚 성남시 교육 브리핑 ({today_str})\n"
-            "오늘 새로 등록된 6~8세 / 11~13세 신규 추천 수업이 없습니다.\n"
-            f"🌐 최근 모집 중 수업 보기:\n{web_url}"
-        )
-        if refresh_token_rotated:
-            msg += "\n⚠️ 카카오 Refresh Token 갱신 필요"
+        body_lines = [
+            f"📚 성남시 교육 브리핑 ({today_str})",
+            "오늘 새로 등록된 추천 수업은 없습니다.",
+        ]
+        if isinstance(web_summary, dict):
+            w_total = int(web_summary.get("total_count") or 0)
+            w_open = int(web_summary.get("count_open") or 0)
+            w_up = int(web_summary.get("count_upcoming") or 0)
+            if w_total > 0:
+                if w_open > 0 and w_up > 0:
+                    body_lines.append(
+                        f"현재 웹에 총 {w_total}건 (신청중 {w_open} · 예정 {w_up}) 안내 중"
+                    )
+                elif w_open > 0:
+                    body_lines.append(f"현재 웹에 신청중 {w_open}건 안내 중")
+                elif w_up > 0:
+                    body_lines.append(f"현재 웹에 신청예정 {w_up}건 안내 중")
+        body = "\n".join(body_lines)
+        if len(body) > max_body_len:
+            body = _truncate_text(body, max_body_len)
         return [
             {
-                "text": msg,
+                "text": f"{body}\n{footer}",
                 "url": web_url,
                 "button_title": "웹 브리핑 보기",
             }
         ]
 
-    messages: list[dict] = []
     try:
         today_dt = date.fromisoformat(today_str)
     except ValueError:
         today_dt = datetime.now(KST).date()
 
-    # 현재 신청중과 신청 예정(접수 전)을 명확히 분리해 정렬 (신청중 먼저 → 신청예정 이어서)
     track_order = {"6~8세": 0, "11~13세": 1, "전체": 2}
     enriched: list[tuple[str, str, str, dict]] = []
     for c in courses:
@@ -3018,117 +3047,107 @@ def format_briefing_messages(
             )
         enriched.append((st, start_iso, grp, c))
 
-    status_sections = (
-        ("접수중", "🟢", "신청중"),
-        ("접수예정", "📅", "신청예정"),
+    # 신청중 우선 → 신청예정(접수 시작일 빠른 순) → 6~8세 → 11~13세 → 전체 순 정렬
+    enriched.sort(
+        key=lambda row: (
+            0 if row[0] != "접수예정" else 1,
+            row[1] if row[0] == "접수예정" and row[1] else "9999-99-99",
+            track_order.get(row[2], 3),
+        )
     )
 
-    for status_key, status_emoji, status_label in status_sections:
-        sec_items = [row for row in enriched if row[0] == status_key]
-        if not sec_items:
-            continue
-        if status_key == "접수예정":
-            sec_items.sort(
-                key=lambda row: (row[1] or "9999-99-99", track_order.get(row[2], 3))
-            )
+    total = len(enriched)
+    cnt_open = sum(1 for row in enriched if row[0] != "접수예정")
+    cnt_upcoming = total - cnt_open
+    cnt_6 = sum(1 for row in enriched if row[2] == "6~8세")
+    cnt_11 = sum(1 for row in enriched if row[2] == "11~13세")
+    cnt_all = sum(1 for row in enriched if row[2] == "전체")
+
+    if cnt_open > 0 and cnt_upcoming > 0:
+        status_part = f"신청중 {cnt_open} · 예정 {cnt_upcoming}"
+    elif cnt_open > 0:
+        status_part = f"신청중 {cnt_open}"
+    else:
+        status_part = f"신청예정 {cnt_upcoming}"
+
+    summary_line = f"신규 {total}건 ({status_part})"
+    if isinstance(web_summary, dict):
+        w_total = int(web_summary.get("total_count") or 0)
+        if w_total > total:
+            summary_line += f" | 웹 총 {w_total}건"
+
+    age_parts: list[str] = []
+    if cnt_6:
+        age_parts.append(f"6~8세 {cnt_6}")
+    if cnt_11:
+        age_parts.append(f"11~13세 {cnt_11}")
+    if cnt_all:
+        age_parts.append(f"전체 {cnt_all}")
+
+    body_lines = [
+        f"📚 성남시 교육 브리핑 ({today_str})",
+        summary_line,
+    ]
+    if age_parts:
+        body_lines.append("대상: " + " · ".join(age_parts))
+
+    header_body = "\n".join(body_lines)
+    remaining = max_body_len - len(header_body)
+
+    # 남은 글자 수 안에서 대표 강좌 최대 2건 미리보기 추가
+    titles = [
+        _format_display_title(str(row[3].get("title", "강좌명 미상")), row[2])
+        for row in enriched
+    ]
+    preview_lines: list[str] = []
+    if total == 1 and remaining >= 10:
+        preview_lines.append("• " + _truncate_text(titles[0], remaining - 3))
+    elif total >= 2 and remaining >= 28:
+        # 2줄 표시 가능 여부 확인 (한쪽 제목이 짧으면 남은 여백을 다른 줄에 할당)
+        extra = f" 외 {total - 2}건" if total > 2 else ""
+        avail_two = remaining - 2  # 각 줄 앞 개행 2자
+        need1 = len(titles[0]) + 2
+        need2 = len(titles[1]) + 2 + len(extra)
+        if need1 + need2 <= avail_two:
+            first_max, second_max = need1, need2
+        elif need2 <= avail_two // 2:
+            second_max = need2
+            first_max = avail_two - second_max
+        elif need1 <= avail_two // 2:
+            first_max = need1
+            second_max = avail_two - first_max
         else:
-            sec_items.sort(key=lambda row: track_order.get(row[2], 3))
+            first_max = avail_two // 2
+            second_max = avail_two - first_max
 
-        total = len(sec_items)
-        for idx, (_, start_iso, grp, c) in enumerate(sec_items, start=1):
-            title = _format_display_title(str(c.get("title", "강좌명 미상")), grp)
-            inst = _normalize_ws(str(c.get("institution", "")))
-            target = _normalize_ws(str(c.get("target", "")))
-            if grp == "전체" and (
-                not target or re.fullmatch(r"(?:전체|기타\s*\(?전체\)?)", target)
-            ):
-                target = "전체연령"
-            period = _normalize_ws(str(c.get("period", "")))
-            summary = _normalize_ws(str(c.get("summary", "")))
-            course_url = _normalize_course_url(str(c.get("url", "")))
-            if not course_url.startswith(("http://", "https://")):
-                course_url = BAEUMSOOP_LIST_URL
-            button_url = _build_kakao_button_url(course_url, web_url)
-
-            dday_tag = ""
-            if status_key == "접수예정" and start_iso:
-                try:
-                    diff = (date.fromisoformat(start_iso) - today_dt).days
-                    if diff > 0:
-                        dday_tag = f" D-{diff}"
-                except ValueError:
-                    pass
-
-            grp_label = "전체연령" if grp == "전체" else grp
-            tag = f"{status_label}{dday_tag} · {grp_label}"
-            prefix = (
-                f"{status_emoji} [{tag} {idx}/{total}] ({today_str})"
-                if idx == 1
-                else f"{status_emoji} [{tag} {idx}/{total}]"
+        if first_max >= min(need1, 10) and second_max >= min(need2, 10 + len(extra)):
+            line1 = "• " + _truncate_text(titles[0], first_max - 2)
+            line2 = "• " + _truncate_text(titles[1], second_max - 2 - len(extra)) + extra
+            preview_lines.extend([line1, line2])
+        else:
+            extra1 = f" 외 {total - 1}건"
+            if remaining >= 10 + len(extra1):
+                preview_lines.append(
+                    "• " + _truncate_text(titles[0], remaining - 3 - len(extra1)) + extra1
+                )
+    elif total >= 2:
+        extra1 = f" 외 {total - 1}건"
+        if remaining >= 10 + len(extra1):
+            preview_lines.append(
+                "• " + _truncate_text(titles[0], remaining - 3 - len(extra1)) + extra1
             )
-            lines = [prefix, f"{idx}. {title}"]
-            meta = " | ".join(part for part in (inst, target) if part)
-            if meta:
-                lines.append(f"• {meta}")
-            if period and period != "홈페이지 확인":
-                lines.append(f"• 일정: {period}")
-            # 요약이 제목과 중복되지 않을 때만 표시
-            if summary and _title_fingerprint(summary) != _title_fingerprint(title):
-                lines.append(f"• {summary}")
 
-            body = "\n".join(lines)
-            link_line = f"🔗 {course_url}"
-            combined = f"{body}\n{link_line}"
-            btn_title = "일정 확인하기" if status_key == "접수예정" else "신청 바로가기"
+    body = "\n".join(body_lines + preview_lines)
+    if len(body) > max_body_len:
+        body = _truncate_text(body, max_body_len)
 
-            if len(combined) <= KAKAO_TEXT_MAX_LEN:
-                messages.append(
-                    {
-                        "text": combined,
-                        "url": button_url,
-                        "button_title": btn_title,
-                    }
-                )
-            else:
-                # 200자 제한을 넘으면 강좌 요약과 신청 링크를 2개 메시지로 깔끔하게 분할
-                if len(body) > KAKAO_TEXT_MAX_LEN:
-                    body = body[: KAKAO_TEXT_MAX_LEN - 1] + "…"
-                messages.append(
-                    {
-                        "text": body,
-                        "url": button_url,
-                        "button_title": btn_title,
-                    }
-                )
-                link_msg = f"🔗 [{tag} {idx}/{total}] 신청 링크\n{course_url}"
-                if len(link_msg) > 200:
-                    link_msg = course_url[:200]
-                messages.append(
-                    {
-                        "text": link_msg,
-                        "url": button_url,
-                        "button_title": btn_title,
-                    }
-                )
-
-    messages.append(
+    return [
         {
-            "text": f"🌐 전체 브리핑 웹페이지 (공유용)\n{web_url}",
+            "text": f"{body}\n{footer}",
             "url": web_url,
             "button_title": "웹 브리핑 보기",
         }
-    )
-
-    if refresh_token_rotated:
-        messages.append(
-            {
-                "text": "⚠️ 카카오 Refresh Token이 새로 발급되었습니다. GitHub Secrets(KAKAO_REFRESH_TOKEN)를 갱신해 주세요.",
-                "url": BAEUMSOOP_LIST_URL,
-                "button_title": "배움숲 바로가기",
-            }
-        )
-
-    return messages
+    ]
 
 
 def refresh_kakao_access_token(
@@ -3633,17 +3652,27 @@ def main() -> int:
     )
 
     # 공유용 웹페이지(docs/index.html, docs/courses.json) 갱신
+    web_payload: dict | None = None
     if (not args.dry_run and not args.no_save) or args.build_web:
-        update_web_briefing(final_courses, now_kst)
+        web_payload = update_web_briefing(final_courses, now_kst)
+    elif WEB_DATA_PATH.exists():
+        try:
+            loaded = json.loads(WEB_DATA_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                web_payload = loaded
+        except Exception:
+            web_payload = None
 
     send_empty = args.send_empty or os.getenv("SEND_EMPTY_BRIEFING", "").lower() == "true"
     if not final_courses and not send_empty:
         print("[완료] 신규 추천 강좌가 없어 카카오톡 발송을 생략합니다.")
         return 0
 
-    # 3. 메시지 포맷팅 및 발송
+    # 3. 메시지 포맷팅 및 발송 (웹페이지 링크가 포함된 단일 요약 메시지 1건)
     if args.dry_run:
-        messages = format_briefing_messages(final_courses, today_str)
+        messages = format_briefing_messages(
+            final_courses, today_str, web_summary=web_payload
+        )
         print("\n--- [DRY-RUN] 발송 예정 카카오톡 메시지 ---")
         for i, item in enumerate(messages, start=1):
             txt = item["text"]
@@ -3666,7 +3695,10 @@ def main() -> int:
             else:
                 raise
     messages = format_briefing_messages(
-        final_courses, today_str, refresh_token_rotated=rotated
+        final_courses,
+        today_str,
+        refresh_token_rotated=rotated,
+        web_summary=web_payload,
     )
 
     for i, item in enumerate(messages, start=1):
