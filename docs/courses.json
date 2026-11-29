@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-11-28 15:55 KST",
-  "updated_date": "2026-11-28",
+  "updated_at": "2026-11-29 09:55 KST",
+  "updated_date": "2026-11-29",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
   "total_count": 8,
-  "today_new_count": 8,
+  "today_new_count": 0,
   "count_6_8": 4,
   "count_11_13": 4,
   "courses": [
@@ -17,7 +17,7 @@
       "summary": "",
       "url": "https://museum.seongnam.go.kr/shm/contents/shm-exhibition01.do",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211038",
@@ -29,7 +29,7 @@
       "summary": "",
       "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211038",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211020",
@@ -41,7 +41,7 @@
       "summary": "",
       "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211020",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:210487",
@@ -53,7 +53,7 @@
       "summary": "",
       "url": "https://www.snlib.go.kr/bd/20001/bbsPostDetail.do?postIdx=210487",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211283",
@@ -65,7 +65,7 @@
       "summary": "",
       "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211283",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "course:35bc4e72fa90",
@@ -77,7 +77,7 @@
       "summary": "",
       "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=3000202&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "course:887f09fa212b",
@@ -89,7 +89,7 @@
       "summary": "",
       "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=2012180&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:210986",
@@ -101,7 +101,7 @@
       "summary": "",
       "url": "https://www.snlib.go.kr/ct/20001/bbsPostDetail.do?postIdx=210986",
       "first_seen": "2026-11-28",
-      "is_new_today": true
+      "is_new_today": false
     }
   ]
 }
