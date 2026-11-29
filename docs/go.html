@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>신청 페이지로 이동 중...</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f6f8fc;
+      color: #0f172a;
+      font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, sans-serif;
+      padding: 20px;
+    }
+    .box {
+      max-width: 440px;
+      width: 100%;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 24px;
+      text-align: center;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+    }
+    h1 { margin: 0 0 10px; font-size: 1.1rem; }
+    p { margin: 0 0 18px; font-size: 0.9rem; color: #475569; word-break: break-all; }
+    a.btn {
+      display: inline-block;
+      padding: 11px 18px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1 id="title">신청 페이지로 이동 중입니다...</h1>
+    <p id="desc">잠시만 기다려 주세요.</p>
+    <a id="btn" class="btn" href="./index.html">신청 페이지 바로가기</a>
+  </div>
+  <script>
+    (function () {
+      const allowed = ["seongnam.go.kr", "snlib.go.kr", "snyouth.or.kr", "sneducare.or.kr", "snarte.or.kr", "snart.or.kr", "koreajobworld.or.kr", "jootang82-arch.github.io"];
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get("u") || "").trim();
+      const btn = document.getElementById("btn");
+      const title = document.getElementById("title");
+      const desc = document.getElementById("desc");
+
+      function isAllowed(urlStr) {
+        try {
+          const u = new URL(urlStr);
+          if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+          const host = u.hostname.toLowerCase();
+          return allowed.some((suffix) => host === suffix || host.endsWith("." + suffix));
+        } catch (_) {
+          return false;
+        }
+      }
+
+      if (raw && isAllowed(raw)) {
+        btn.href = raw;
+        desc.textContent = raw;
+        window.location.replace(raw);
+      } else {
+        title.textContent = "성남시 공공 교육 브리핑으로 이동합니다";
+        desc.textContent = "유효한 신청 링크가 없어 전체 브리핑 목록으로 이동합니다.";
+        btn.href = "./index.html";
+        btn.textContent = "브리핑 목록 보기";
+        window.location.replace("./index.html");
+      }
+    })();
+  </script>
+</body>
+</html>

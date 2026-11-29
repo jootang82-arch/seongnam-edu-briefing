@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>성남시 공공 교육·체험 데일리 브리핑</title>
-  <meta name="description" content="성남시 6~8세, 11~13세 사전 신청 가능 공공 교육·체험 수업 매일 자동 브리핑 (2026-11-29)" />
+  <meta name="description" content="성남시 6~8세, 11~13세, 전체 대상 사전 신청 가능·예정 공공 교육·체험 수업 매일 자동 브리핑 (2026-11-29)" />
   <meta property="og:title" content="성남시 공공 교육·체험 데일리 브리핑" />
-  <meta property="og:description" content="6~8세(4건) · 11~13세(4건) 현재 신청 가능한 공공 수업 (2026-11-29 업데이트)" />
+  <meta property="og:description" content="신청중(3건) · 신청예정(4건) | 6~8세(3) · 11~13세(3) · 전체(1) (2026-11-29)" />
   <meta property="og:type" content="website" />
   <style>
     :root {
@@ -22,6 +22,8 @@
       --young-fg: #92400e;
       --older-bg: #e0e7ff;
       --older-fg: #3730a3;
+      --all-bg: #e0f2fe;
+      --all-fg: #0369a1;
       --new-bg: #dcfce7;
       --new-fg: #166534;
       --radius: 16px;
@@ -193,7 +195,43 @@
     }
     .badge-young { background: var(--young-bg); color: var(--young-fg); }
     .badge-older { background: var(--older-bg); color: var(--older-fg); }
-    .badge-new { background: var(--new-bg); color: var(--new-fg); }
+    .badge-all { background: var(--all-bg); color: var(--all-fg); }
+    .badge-open { background: #dcfce7; color: #166534; }
+    .badge-upcoming { background: #ffedd5; color: #c2410c; }
+    .badge-new { background: #fce7f3; color: #9d174d; }
+    .section-block { margin-top: 22px; }
+    .section-block:first-child { margin-top: 8px; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 0 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--border);
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section-sub {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+    }
     .badge-inst {
       background: var(--surface-soft);
       color: var(--text-muted);
@@ -291,28 +329,39 @@
         </div>
         <button class="share-btn" id="shareBtn" type="button">🔗 페이지 공유</button>
       </div>
-      <div class="meta-row">
-        <div class="stat"><span class="val">8건</span><span class="lbl">현재 신청 가능</span></div>
-        <div class="stat"><span class="val">3건</span><span class="lbl">오늘 신규</span></div>
-        <div class="stat"><span class="val">4건</span><span class="lbl">🐣 6~8세</span></div>
-        <div class="stat"><span class="val">4건</span><span class="lbl">🚀 11~13세</span></div>
+      <div class="meta-row" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
+        <div class="stat"><span class="val">3건</span><span class="lbl">🟢 현재 신청중</span></div>
+        <div class="stat"><span class="val">4건</span><span class="lbl">📅 신청 예정</span></div>
+        <div class="stat"><span class="val">3건</span><span class="lbl">🐣 6~8세</span></div>
+        <div class="stat"><span class="val">3건</span><span class="lbl">🚀 11~13세</span></div>
+        <div class="stat"><span class="val">1건</span><span class="lbl">👨‍👩‍👧‍👦 전체</span></div>
       </div>
-      <div class="updated-badge">🕒 최종 업데이트: 2026-11-29 10:59 KST (신청기간 만료 항목 자동 제외)</div>
+      <div class="updated-badge">🕒 최종 업데이트: 2026-11-29 11:45 KST (신청기간 만료 항목 자동 제외 · 접수 전 예정 강좌 포함)</div>
     </header>
 
     <section class="controls" aria-label="필터 및 검색">
-      <div class="tabs" id="filterTabs">
-        <button class="tab active" type="button" data-filter="all">전체 (8)</button>
-        <button class="tab" type="button" data-filter="today">✨ 오늘 신규 (3)</button>
-        <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 (4)</button>
-        <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 (4)</button>
+      <div class="controls-row">
+        <div class="tabs" id="statusTabs">
+          <button class="tab active" type="button" data-status="all">전체 상태 (7)</button>
+          <button class="tab" type="button" data-status="접수중">🟢 현재 신청중 (3)</button>
+          <button class="tab" type="button" data-status="접수예정">📅 신청 예정 (4)</button>
+        </div>
+        <div class="search-box">
+          <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 유스센터, 육아, 도서관, 생태)" />
+        </div>
       </div>
-      <div class="search-box">
-        <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 유스센터, 육아, 도서관, 생태)" />
+      <div class="controls-row">
+        <div class="tabs" id="filterTabs">
+          <button class="tab active" type="button" data-filter="all">모든 연령 (7)</button>
+          <button class="tab" type="button" data-filter="today">✨ 오늘 신규 (3)</button>
+          <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 (3)</button>
+          <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 (3)</button>
+          <button class="tab" type="button" data-filter="전체">👨‍👩‍👧‍👦 전체 (1)</button>
+        </div>
       </div>
     </section>
 
-    <main id="courseList" class="grid" aria-live="polite"></main>
+    <main id="courseSections" aria-live="polite"></main>
     <div id="emptyState" class="empty" hidden>
       <div id="emptyMsg">조건에 맞는 수업이 없습니다.</div>
       <button id="resetBtn" type="button">필터 초기화</button>
@@ -324,19 +373,21 @@
     </footer>
   </div>
 
-  <script id="briefing-data" type="application/json">{"updated_at": "2026-11-29 10:59 KST", "updated_date": "2026-11-29", "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/", "total_count": 8, "today_new_count": 3, "count_6_8": 4, "count_11_13": 4, "courses": [{"id": "post:www.sneducare.or.kr:9602", "age_group": "6~8세", "title": "꿀잼어린이극장 팥죽할멈과 호랑이", "institution": "성남시 육아종합지원센터", "target": "20~24년생 유아", "period": "12/02~12/06 접수", "summary": "전래국악 인형극 관람 및 체험", "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?cpage=1&rows=10&conditional=&keyword=&seq=9602", "first_seen": "2026-11-29", "is_new_today": true}, {"id": "post:www.sneducare.or.kr:9601", "age_group": "6~8세", "title": "전래국악 인형극 팥죽할멈과 호랑이", "institution": "성남시 육아종합지원센터", "target": "20~24년생 유아", "period": "12/02~12/06 접수", "summary": "전래국악 인형극 프로그램", "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?cpage=1&rows=10&conditional=&keyword=&seq=9601", "first_seen": "2026-11-29", "is_new_today": true}, {"id": "post:www.sneducare.or.kr:9596", "age_group": "6~8세", "title": "부모자녀체험 포일아트 크리스마스", "institution": "성남시 육아종합지원센터", "target": "2020~2022년생 유아 및 부모", "period": "11/30 접수", "summary": "포일아트 크리스마스 카드 만들기", "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?cpage=1&rows=10&conditional=&keyword=&seq=9596", "first_seen": "2026-11-29", "is_new_today": true}, {"id": "snlib:211038", "age_group": "6~8세", "title": "2026년 판교어린이도서관 어린이 공연 <겨울왕국의 크리스마스> 모집 안내", "institution": "판교어린이도서관", "target": "성남시 거주 어린이 및 학부모 50가족(총 100명)", "period": "2026. 11. 24.(수) 10:00 ~ 마감 시", "summary": "", "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211038", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "snlib:211020", "age_group": "11~13세", "title": "2026년 판교어린이도서관 겨울 미디어교실 수강생 모집 안내", "institution": "판교어린이도서관", "target": "초등학생 3~6학년", "period": "2026. 11.17.(화) 10시 ~ 마감 시", "summary": "", "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211020", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "snlib:211283", "age_group": "11~13세", "title": "2026년 중원어린이도서관 우주과학특강 안내", "institution": "중원어린이도서관", "target": "우주, 과학에 관심있는 누구나 200명(초등 4학년 이상 권장)", "period": "2026. 12. 2.(수) 10:00 ~ 선착순", "summary": "", "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211283", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "course:35bc4e72fa90", "age_group": "11~13세", "title": "성남미디어센터 크리에이터 양성 [AI특강] 생성형 AI 다음의 기술, 월드 모델 ~ 오…", "institution": "성남아트센터 교육신청", "target": "11~13세 수준", "period": "2026-11-16 00:00 ~ 2026-12-07 23:00 관심항목 추가 대", "summary": "", "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=3000202&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "course:887f09fa212b", "age_group": "11~13세", "title": "성남미디어센터 정규강좌 VR로 만드는 2027 새해 영상 카드 ~ 2026-12-08 …", "institution": "성남아트센터 교육신청", "target": "11~13세 수준", "period": "2026-11-17 00:00 ~ 2026-12-01 23:59 관심항목 추가 수", "summary": "", "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=2012180&search=MUUrL1N6RU9LOFJFOXNiZVNTMnZHUT09", "first_seen": "2026-11-28", "is_new_today": false}]}</script>
+  <script id="briefing-data" type="application/json">{"updated_at": "2026-11-29 11:45 KST", "updated_date": "2026-11-29", "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/", "total_count": 7, "today_new_count": 3, "count_open": 3, "count_upcoming": 4, "count_6_8": 3, "count_11_13": 3, "count_all": 1, "courses": [{"id": "snlib:211020", "age_group": "11~13세", "apply_status": "접수중", "apply_start_date": "2026-11-17", "title": "2026년 판교어린이도서관 겨울 미디어교실 수강생 모집 안내", "institution": "판교어린이도서관", "target": "초등학생 3~6학년", "period": "2026. 11.17.(화) 10시 ~ 마감 시", "summary": "", "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211020", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "course:887f09fa212b", "age_group": "11~13세", "apply_status": "접수중", "apply_start_date": "2026-11-17", "title": "성남미디어센터 정규강좌 VR로 만드는 2027 새해 영상 카드 ~ 2026-12-08 …", "institution": "성남아트센터 교육신청", "target": "11~13세 수준", "period": "2026-11-17 00:00 ~ 2026-12-01 23:59 관심항목 추가 수", "summary": "", "url": "https://www.snart.or.kr/main/education/view.do?edu_crs_mng_sn=2012180", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "snlib:211038", "age_group": "전체", "apply_status": "접수중", "apply_start_date": "2026-11-24", "title": "2026년 판교어린이도서관 어린이 공연 <겨울왕국의 크리스마스> 모집 안내", "institution": "판교어린이도서관", "target": "성남시 거주 어린이 및 학부모 50가족(총 100명)", "period": "2026. 11. 24.(수) 10:00 ~ 마감 시", "summary": "", "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211038", "first_seen": "2026-11-28", "is_new_today": false}, {"id": "post:www.sneducare.or.kr:9602", "age_group": "6~8세", "apply_status": "접수예정", "apply_start_date": "2026-12-02", "title": "꿀잼어린이극장 팥죽할멈과 호랑이", "institution": "성남시 육아종합지원센터", "target": "20~24년생 유아", "period": "12/02~12/06 접수", "summary": "전래국악 인형극 관람 및 체험", "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9602", "first_seen": "2026-11-29", "is_new_today": true}, {"id": "post:www.sneducare.or.kr:9601", "age_group": "6~8세", "apply_status": "접수예정", "apply_start_date": "2026-12-02", "title": "전래국악 인형극 팥죽할멈과 호랑이", "institution": "성남시 육아종합지원센터", "target": "20~24년생 유아", "period": "12/02~12/06 접수", "summary": "전래국악 인형극 프로그램", "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9601", "first_seen": "2026-11-29", "is_new_today": true}, {"id": "post:www.sneducare.or.kr:9596", "age_group": "6~8세", "apply_status": "접수예정", "apply_start_date": "2026-11-30", "title": "부모자녀체험 포일아트 크리스마스", "institution": "성남시 육아종합지원센터", "target": "2020~2022년생 유아 및 부모", "period": "11/30 접수", "summary": "포일아트 크리스마스 카드 만들기", "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9596", "first_seen": "2026-11-29", "is_new_today": true}, {"id": "snlib:211283", "age_group": "11~13세", "apply_status": "접수예정", "apply_start_date": "2026-12-02", "title": "2026년 중원어린이도서관 우주과학특강 안내", "institution": "중원어린이도서관", "target": "우주, 과학에 관심있는 누구나 200명(초등 4학년 이상 권장)", "period": "2026. 12. 2.(수) 10:00 ~ 선착순", "summary": "", "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211283", "first_seen": "2026-11-28", "is_new_today": false}]}</script>
   <script>
     (function () {
       const payload = JSON.parse(document.getElementById("briefing-data").textContent || "{}");
       const courses = Array.isArray(payload.courses) ? payload.courses : [];
       const updatedDate = payload.updated_date || "";
+      let activeStatus = "all";
       let activeFilter = "all";
       let searchQuery = "";
 
-      const listEl = document.getElementById("courseList");
+      const sectionsEl = document.getElementById("courseSections");
       const emptyEl = document.getElementById("emptyState");
       const emptyMsg = document.getElementById("emptyMsg");
       const searchInput = document.getElementById("searchInput");
+      const statusTabs = Array.from(document.querySelectorAll("#statusTabs .tab"));
       const tabs = Array.from(document.querySelectorAll("#filterTabs .tab"));
 
       function esc(str) {
@@ -353,13 +404,64 @@
         return /^https?:\/\//i.test(u) ? u : "https://sugang.seongnam.go.kr/ilms/learning/learningList.do";
       }
 
+      function calcDDay(startIso) {
+        if (!startIso || !updatedDate) return "";
+        const s = new Date(startIso + "T00:00:00");
+        const t = new Date(updatedDate + "T00:00:00");
+        const diff = Math.round((s - t) / 86400000);
+        return diff > 0 ? "D-" + diff : "";
+      }
+
+      function renderCard(c) {
+        const isUpcoming = c.apply_status === "접수예정";
+        const dday = isUpcoming ? calcDDay(c.apply_start_date) : "";
+        const statusBadge = isUpcoming
+          ? '<span class="badge badge-upcoming">📅 신청예정' + (dday ? " " + dday : "") + "</span>"
+          : '<span class="badge badge-open">🟢 신청중</span>';
+        const trackBadge =
+          c.age_group === "6~8세"
+            ? '<span class="badge badge-young">🐣 6~8세</span>'
+            : c.age_group === "전체"
+              ? '<span class="badge badge-all">👨‍👩‍👧‍👦 전체</span>'
+              : '<span class="badge badge-older">🚀 11~13세</span>';
+        const newBadge = c.is_new_today
+          ? '<span class="badge badge-new">NEW 오늘</span>'
+          : "";
+        const instBadge = c.institution
+          ? '<span class="badge badge-inst">' + esc(c.institution) + "</span>"
+          : "";
+        const metaRows = [];
+        if (c.target) metaRows.push("<li><strong>대상</strong>" + esc(c.target) + "</li>");
+        if (c.period && c.period !== "홈페이지 확인") {
+          metaRows.push("<li><strong>일정</strong>" + esc(c.period) + "</li>");
+        }
+        if (c.summary) metaRows.push("<li><strong>내용</strong>" + esc(c.summary) + "</li>");
+        const seenLabel = c.first_seen ? "수집일 " + esc(c.first_seen) : "";
+
+        return (
+          '<article class="card">' +
+            '<div class="badges">' + statusBadge + trackBadge + newBadge + instBadge + "</div>" +
+            '<h2 class="card-title">' + esc(c.title) + "</h2>" +
+            '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
+            '<div class="card-footer">' +
+              '<span class="seen-date">' + seenLabel + "</span>" +
+              '<a class="cta" href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener noreferrer">' +
+                (isUpcoming ? "일정 확인하기 →" : "신청 바로가기 →") +
+              "</a>" +
+            "</div>" +
+          "</article>"
+        );
+      }
+
       function render() {
         const q = searchQuery.trim().toLowerCase();
         const filtered = courses.filter((c) => {
+          const st = c.apply_status === "접수예정" ? "접수예정" : "접수중";
+          if (activeStatus !== "all" && st !== activeStatus) return false;
           if (activeFilter === "today" && !c.is_new_today) return false;
-          if ((activeFilter === "6~8세" || activeFilter === "11~13세") && c.age_group !== activeFilter) return false;
+          if ((activeFilter === "6~8세" || activeFilter === "11~13세" || activeFilter === "전체") && c.age_group !== activeFilter) return false;
           if (q) {
-            const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group]
+            const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group, st]
               .join(" ")
               .toLowerCase();
             if (!hay.includes(q)) return false;
@@ -368,50 +470,54 @@
         });
 
         if (!filtered.length) {
-          listEl.innerHTML = "";
+          sectionsEl.innerHTML = "";
           emptyEl.hidden = false;
           emptyMsg.textContent =
             activeFilter === "today" && !q
-              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '전체' 탭에서 현재 신청 가능한 최근 수업을 확인해 보세요."
+              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '모든 연령' 탭에서 신청 가능·예정 수업을 확인해 보세요."
               : "조건에 맞는 수업이 없습니다.";
           return;
         }
 
         emptyEl.hidden = true;
-        listEl.innerHTML = filtered
-          .map((c) => {
-            const isYoung = c.age_group === "6~8세";
-            const trackBadge = isYoung
-              ? '<span class="badge badge-young">🐣 6~8세</span>'
-              : '<span class="badge badge-older">🚀 11~13세</span>';
-            const newBadge = c.is_new_today
-              ? '<span class="badge badge-new">NEW 오늘</span>'
-              : "";
-            const instBadge = c.institution
-              ? '<span class="badge badge-inst">' + esc(c.institution) + "</span>"
-              : "";
-            const metaRows = [];
-            if (c.target) metaRows.push("<li><strong>대상</strong>" + esc(c.target) + "</li>");
-            if (c.period && c.period !== "홈페이지 확인") {
-              metaRows.push("<li><strong>일정</strong>" + esc(c.period) + "</li>");
-            }
-            if (c.summary) metaRows.push("<li><strong>내용</strong>" + esc(c.summary) + "</li>");
-            const seenLabel = c.first_seen ? "수집일 " + esc(c.first_seen) : "";
+        const openItems = filtered.filter((c) => c.apply_status !== "접수예정");
+        const upcomingItems = filtered
+          .filter((c) => c.apply_status === "접수예정")
+          .sort((a, b) => (a.apply_start_date || "9999-99-99").localeCompare(b.apply_start_date || "9999-99-99"));
 
-            return (
-              '<article class="card">' +
-                '<div class="badges">' + trackBadge + newBadge + instBadge + "</div>" +
-                '<h2 class="card-title">' + esc(c.title) + "</h2>" +
-                '<ul class="card-meta">' + metaRows.join("") + "</ul>" +
-                '<div class="card-footer">' +
-                  '<span class="seen-date">' + seenLabel + "</span>" +
-                  '<a class="cta" href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener noreferrer">신청 바로가기 →</a>' +
-                "</div>" +
-              "</article>"
-            );
-          })
-          .join("");
+        const blocks = [];
+        if (openItems.length) {
+          blocks.push(
+            '<section class="section-block">' +
+              '<div class="section-head">' +
+                '<h2>🟢 현재 신청 중 (' + openItems.length + '건)</h2>' +
+                '<span class="section-sub">지금 바로 접수 가능한 수업</span>' +
+              '</div>' +
+              '<div class="grid">' + openItems.map(renderCard).join("") + '</div>' +
+            '</section>'
+          );
+        }
+        if (upcomingItems.length) {
+          blocks.push(
+            '<section class="section-block">' +
+              '<div class="section-head">' +
+                '<h2>📅 신청 예정 · 접수 전 (' + upcomingItems.length + '건)</h2>' +
+                '<span class="section-sub">접수 시작일 빠른 순 정렬</span>' +
+              '</div>' +
+              '<div class="grid">' + upcomingItems.map(renderCard).join("") + '</div>' +
+            '</section>'
+          );
+        }
+        sectionsEl.innerHTML = blocks.join("");
       }
+
+      statusTabs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeStatus = btn.dataset.status || "all";
+          statusTabs.forEach((t) => t.classList.toggle("active", t === btn));
+          render();
+        });
+      });
 
       tabs.forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -427,9 +533,11 @@
       });
 
       document.getElementById("resetBtn").addEventListener("click", () => {
+        activeStatus = "all";
         activeFilter = "all";
         searchQuery = "";
         searchInput.value = "";
+        statusTabs.forEach((t) => t.classList.toggle("active", t.dataset.status === "all"));
         tabs.forEach((t) => t.classList.toggle("active", t.dataset.filter === "all"));
         render();
       });
