@@ -9,8 +9,9 @@
   - 기본 Gemini 모델: `gemini-3.5-flash-lite` (폴백 모델 지원)
   - 1차 Gemini 필터링과 2차 Gemini 웹 검색(Google Search Grounding) 예외 분리 (무료 등급 429 방지를 위해 2차 웹 검색은 기본 비활성화 `ENABLE_GEMINI_WEB_SEARCH=false`, `--web-search` 또는 환경변수로 활성화 가능)
   - 구형 `.go.kr`/`.or.kr` SSL/TLS 호환(`@SECLEVEL=1`) 지원 및 유스센터 8개소 강좌 REST API(`scrape_snyouth_lectures`)·공지사항, 육아종합지원센터(`sneducare.or.kr` 부모교육·행사/요리쿡·목공놀이), 생태원·박물관·성남아트센터 직접 수집 경로 운영
-  - **상세페이지 통합 검증(`_inspect_detail_page_info` / `filter_expired_courses`)**: 접수기간 만료·운영기간 종료·이미 개강한 개방형(`~ 마감 시`) 강좌·정원 마감(대기접수)·성인/영아 전용 강좌를 제외하고, 상세페이지 실제 모집 대상(학년·연령)에 맞춰 `target` 및 `age_group`(6~8세/11~13세) 자동 교정 (`update_web_briefing` 실행 시 기존 아카이브 항목도 재검증)
-  - **공유용 웹페이지 생성(`update_web_briefing`)**: 실행 시 `docs/index.html`, `docs/courses.json`, `docs/.nojekyll` 자동 갱신 (오늘 신규 + 최근 45일 이내 신청 가능 누적 수업, 만료 항목 자동 제거, 연령 탭/검색/공유 버튼 지원)
+  - **상세페이지 통합 검증(`_inspect_detail_page_info` / `filter_expired_courses`)**: 접수기간 만료·운영기간 종료·이미 개강한 개방형(`~ 마감 시`) 강좌·정원 마감(대기접수)·성인/영아 전용 강좌를 제외하고, 상세페이지 실제 모집 대상(학년·연령)에 맞춰 `target` 및 `age_group`(`6~8세` / `11~13세` / `전체`) 자동 교정 (`update_web_briefing` 실행 시 기존 아카이브 항목도 재검증)
+  - **URL 정규화 및 카카오톡 버튼 리다이렉트**: `_normalize_course_url()`로 육아종합지원센터(`?seq=...`)·성남아트센터(`?edu_crs_mng_sn=...`)의 불필요한 빈 쿼리를 정리하고, `docs/go.html` 화이트리스트 리다이렉트를 통해 카카오 디벨로퍼스 Web 도메인 1개(`https://jootang82-arch.github.io`) 등록만으로 모든 기관의 '신청 바로가기' 버튼 이동 지원
+  - **공유용 웹페이지 생성(`update_web_briefing`)**: 실행 시 `docs/index.html`, `docs/courses.json`, `docs/go.html`, `docs/.nojekyll` 자동 갱신 (오늘 신규 + 최근 45일 이내 신청 가능 누적 수업, 만료 항목 자동 제거, `6~8세`/`11~13세`/`전체` 탭·검색·공유 버튼 지원)
   - 발송 기본값: 나 + 친구 동시 발송 (`KAKAO_SEND_MODE` 기본값 `both`, 친구 조회 실패 시 `me`로 자동 폴백, 웹페이지 공유 링크 포함, Actions 로그에서 친구 닉네임·UUID 마스킹)
   - CLI 옵션: `--dry-run`, `--ignore-seen`, `--send-empty`, `--build-web`, `--web-search`, `--to (me|friends|both)` 등 지원
 - `docs/`: GitHub Pages 정적 웹 브리핑 출력 디렉토리 (`index.html`, `courses.json`, `.nojekyll`)
@@ -46,7 +47,11 @@
 - **2026-11-29 상세페이지 실제 모집 나이 교정 및 만료/개강/정원마감 필터 강화 완료**:
   - `판교어린이도서관 겨울 미디어교실` 등 목록 제목(`어린이도서관`) 때문에 6~8세로 오분류되던 문제를 해결하기 위해 상세페이지 본문에서 실제 모집 대상(학년·연령·출생연도)을 파싱해 `target`과 `age_group`을 자동 교정(`초등학생 3~6학년` → `11~13세`)하고, 성인/직장인(`퇴근 후`, `기타(전체)` 등)·0~5세 영아 전용·전시 안내(`exhibition`) 제외.
   - 개방형(`~ 마감 시`) 강좌의 수업 종료일·개강일 경과(예: 11/28 종료, 11/24 개강), 정원 마감(`20명/총20명`), 접수 개시 30일 경과 공고를 제외하고 `update_web_briefing()`에서 기존 아카이브(`docs/courses.json`)도 매 실행 시 상세페이지 재검증하도록 보강.
+- **2026-11-29 카카오톡 링크 수정(`docs/go.html`·URL 정규화) 및 `전체` 연령 트랙 추가 완료**:
+  - `sneducare.or.kr`의 빈 쿼리(`conditional=&keyword=&`) 및 `snart.or.kr`의 `&search=...`를 제거하는 `_normalize_course_url()` 추가.
+  - 카카오톡 '신청 바로가기' 버튼의 미등록 도메인 치환 문제를 해결하기 위해 허용된 성남시 공공기관 도메인만 검증·이동하는 `docs/go.html` 리다이렉트 생성 및 버튼 링크 연결.
+  - 초등 전학년(1~6학년), 어린이·가족 전체 등 두 연령대 모두 참여 가능한 수업을 **`전체`** 트랙(카톡 `👨‍👩‍👧‍👦 [전체 추천]` / 웹페이지 `👨‍👩‍👧‍👦 전체` 탭·배지)으로 표시하도록 추가.
 
 ## 4. 향후 확인 / 남은 작업
+- 카카오 디벨로퍼스 **내 애플리케이션 → 플랫폼 → Web 사이트 도메인**에 `https://jootang82-arch.github.io` 등록 (등록 완료 시 모든 기관의 카카오톡 '신청 바로가기' 버튼이 `docs/go.html`을 거쳐 정확한 페이지로 바로 이동).
 - `cron-job.org` 크론잡 저장 완료 확인 및 내일 KST 08:00 정시 카톡 수신 모니터링.
-- (선택) 카카오 디벨로퍼스 Web 플랫폼 도메인에 `https://jootang82-arch.github.io` 등록 시 카톡 '웹 브리핑 보기' 버튼 바로 이동 가능.

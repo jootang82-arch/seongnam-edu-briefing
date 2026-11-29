@@ -40,10 +40,21 @@ SEEN_POSTS_PATH = BASE_DIR / "seen_posts.json"
 DOCS_DIR = BASE_DIR / "docs"
 WEB_DATA_PATH = DOCS_DIR / "courses.json"
 WEB_HTML_PATH = DOCS_DIR / "index.html"
+WEB_GO_PATH = DOCS_DIR / "go.html"
 MAX_SEEN_POSTS = 1000
 MAX_WEB_ARCHIVE_DAYS = 45
 MAX_WEB_COURSES = 80
 DEFAULT_WEB_BRIEFING_URL = "https://jootang82-arch.github.io/seongnam-edu-briefing/"
+ALLOWED_REDIRECT_DOMAIN_SUFFIXES = (
+    "seongnam.go.kr",
+    "snlib.go.kr",
+    "snyouth.or.kr",
+    "sneducare.or.kr",
+    "snarte.or.kr",
+    "snart.or.kr",
+    "koreajobworld.or.kr",
+    "jootang82-arch.github.io",
+)
 
 BAEUMSOOP_LIST_URL = "https://sugang.seongnam.go.kr/ilms/learning/learningList.do"
 BAEUMSOOP_DETAIL_URL = (
@@ -491,14 +502,45 @@ AGE_TRACK_SPECS: dict[str, dict[str, str]] = {
     "6~8세": {
         "emoji": "🐣",
         "label": "6~8세 추천",
-        "desc": "만 6~8세 (6~7세 유아, 예비초등, 초등 1~2학년 저학년, 가족 동반 어린이 수업)",
+        "desc": "만 6~8세 (6~7세 유아, 예비초등, 초등 1~2학년 저학년 전용 수업)",
     },
     "11~13세": {
         "emoji": "🚀",
         "label": "11~13세 추천",
-        "desc": "만 11~13세 (초등 4~6학년 고학년, 예비중등·중1, 청소년 기초 코딩·과학·생태·역사·예술 수업)",
+        "desc": "만 11~13세 (초등 3~6학년·고학년, 예비중등·중1, 청소년 코딩·과학·생태·역사·예술 수업)",
+    },
+    "전체": {
+        "emoji": "👨‍👩‍👧‍👦",
+        "label": "전체 추천",
+        "desc": "6~8세와 11~13세 모두 참여 가능한 공통 수업 (예: 초등 전학년 1~6학년, 어린이·가족 전체, 전연령)",
     },
 }
+
+
+def _normalize_course_url(raw_url: str) -> str:
+    """기관별 불필요한 빈 쿼리·검색 파라미터를 정리해 카톡/웹에서 깨지지 않는 짧은 URL로 정규화합니다."""
+    url = _normalize_ws(html_lib.unescape(raw_url or ""))
+    if not url.startswith(("http://", "https://")):
+        return url
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+
+    host = parsed.netloc.lower()
+    qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=False)
+
+    # 성남시 육아종합지원센터: cpage/rows/conditional=&keyword=& 등 빈 파라미터 제거하고 seq만 유지
+    if "sneducare.or.kr" in host and "view.do" in parsed.path.lower() and qs.get("seq"):
+        clean_q = urllib.parse.urlencode({"seq": qs["seq"][0]})
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, clean_q, ""))
+
+    # 성남아트센터: 긴 search 토큰 제거하고 edu_crs_mng_sn만 유지
+    if "snart.or.kr" in host and "view.do" in parsed.path.lower() and qs.get("edu_crs_mng_sn"):
+        clean_q = urllib.parse.urlencode({"edu_crs_mng_sn": qs["edu_crs_mng_sn"][0]})
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, clean_q, ""))
+
+    return url
 
 
 def _is_valid_post_url(full_url: str) -> bool:
@@ -559,7 +601,7 @@ def _scrape_single_public_site(category: str, label: str, site_url: str) -> list
         href = valid_hrefs[0] if valid_hrefs else ""
         if not href:
             continue
-        full_url = urllib.parse.urljoin(site_url, href)
+        full_url = _normalize_course_url(urllib.parse.urljoin(site_url, href))
         if not _is_valid_post_url(full_url):
             continue
 
@@ -923,8 +965,31 @@ def call_gemini_api(
 
 
 def _normalize_age_group(raw_group: str, target_text: str = "") -> str:
-    """연령대 표기를 '6~8세' 또는 '11~13세' 표준 트랙으로 정규화합니다."""
-    combined = f"{raw_group} {target_text}"
+    """연령대 표기를 '6~8세', '11~13세', '전체' 표준 트랙으로 정규화합니다."""
+    rg = _normalize_ws(raw_group)
+    tt = _normalize_ws(target_text)
+    if any(kw in rg for kw in ("전체", "공통", "전연령", "전학년")):
+        return "전체"
+
+    # 대상 문구 자체가 초등 전학년(1~6학년)·어린이·가족 공통이면 '전체'로 표기
+    if tt:
+        gr_m = _CHILD_GRADE_RANGE_RE.search(tt)
+        if gr_m:
+            g1, g2 = int(gr_m.group(1)), int(gr_m.group(2))
+            if min(g1, g2) <= 2 and max(g1, g2) >= 4:
+                return "전체"
+        age_m = _AGE_RANGE_RE.search(tt)
+        if age_m:
+            a1, a2 = int(age_m.group(1)), int(age_m.group(2))
+            if min(a1, a2) <= 8 and max(a1, a2) >= 11:
+                return "전체"
+        if any(
+            kw in tt
+            for kw in ("초등 전학년", "초등전학년", "전연령", "어린이 및 학부모", "초등 이상 청소년을 포함한 가족")
+        ):
+            return "전체"
+
+    combined = f"{rg} {tt}"
     has_young = any(
         kw in combined
         for kw in ("6~8", "6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "초1", "초2", "어린이")
@@ -933,10 +998,12 @@ def _normalize_age_group(raw_group: str, target_text: str = "") -> str:
         kw in combined
         for kw in ("11~13", "11세", "12세", "13세", "고학년", "초등 4", "초등 5", "초등 6", "초4", "초5", "초6", "중등", "중학생", "중1", "청소년")
     )
-    if "11~13" in raw_group:
+    if "11~13" in rg:
         return "11~13세"
-    if "6~8" in raw_group:
+    if "6~8" in rg:
         return "6~8세"
+    if has_young and has_older:
+        return "전체"
     if has_older and not has_young:
         return "11~13세"
     return "6~8세"
@@ -1247,11 +1314,13 @@ def _classify_target_text(
         if youngest_age >= 10:
             return "11~13세", False, ""
 
-    # 4) 초등 학년 범위(예: 초등학생 3~6학년, 초1~2학년)
+    # 4) 초등 학년 범위(예: 초등학생 3~6학년, 초1~2학년, 초등 1~6학년)
     gr_m = _CHILD_GRADE_RANGE_RE.search(t)
     if gr_m:
         g1, g2 = int(gr_m.group(1)), int(gr_m.group(2))
         min_g, max_g = min(g1, g2), max(g1, g2)
+        if min_g <= 2 and max_g >= 4:
+            return "전체", False, ""
         if min_g >= 3 and max_g >= 4:
             return "11~13세", False, ""
         if max_g <= 3:
@@ -1264,8 +1333,10 @@ def _classify_target_text(
         min_g = int(gmin_m.group(1))
         if min_g >= 3:
             return "11~13세", False, ""
+        if min_g <= 2:
+            return "전체", False, ""
 
-    # 6) 만 나이 범위(예: 6~7세, 11~13세, 0~5세, 14~24세)
+    # 6) 만 나이 범위(예: 6~7세, 11~13세, 6~13세, 0~5세, 14~24세)
     age_m = _AGE_RANGE_RE.search(t)
     if age_m:
         a1, a2 = int(age_m.group(1)), int(age_m.group(2))
@@ -1274,6 +1345,8 @@ def _classify_target_text(
             return "", True, f"0~5세 영유아 전용({min_a}~{max_a}세)"
         if min_a >= 14:
             return "", True, f"14세 이상 전용({min_a}~{max_a}세)"
+        if min_a <= 8 and max_a >= 11:
+            return "전체", False, ""
         if max_a <= 9:
             return "6~8세", False, ""
         if min_a >= 10:
@@ -1282,11 +1355,23 @@ def _classify_target_text(
     # 7) 키워드 기반 판별
     if any(kw in t for kw in ("[영아]", "영아 전용", "영아전용")):
         return "", True, f"영아 전용({t[:24]})"
+    if any(
+        kw in t
+        for kw in (
+            "어린이 및 학부모",
+            "초등 전학년",
+            "초등전학년",
+            "전연령",
+            "누구나",
+            "초등 이상 청소년을 포함한 가족",
+        )
+    ) and not any(kw in t for kw in ("유아", "저학년", "고학년", "중학생", "중등")):
+        return "전체", False, ""
     if any(kw in t for kw in ("고학년", "중학생", "중등", "청소년")) and not any(
         kw in t for kw in ("유아", "저학년", "초1", "초2", "어린이")
     ):
         return "11~13세", False, ""
-    if any(kw in t for kw in ("유아", "저학년", "예비초등", "6~7세", "어린이 및 학부모")) and not any(
+    if any(kw in t for kw in ("유아", "저학년", "예비초등", "6~7세")) and not any(
         kw in t for kw in ("고학년", "중학생", "중등")
     ):
         return "6~8세", False, ""
@@ -1331,7 +1416,7 @@ def _inspect_detail_page_info(url: str, today: date) -> dict:
         return empty
 
     try:
-        html = fetch_html(url, timeout=8)
+        html = fetch_html(url, timeout=12)
     except Exception:
         return empty
 
@@ -1486,9 +1571,14 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
         title = str(course.get("title", ""))
         period = str(course.get("period", ""))
         summary = str(course.get("summary", ""))
-        url = str(course.get("url", ""))
+        url = _normalize_course_url(str(course.get("url", "")))
+        if url:
+            course["url"] = url
         if url and not _is_valid_post_url(url):
             print(f"[비강좌 URL 제외] {title} ({url})")
+            continue
+        if any(kw in period for kw in ("대기접수", "관심항목 추가 대")):
+            print(f"[정원마감 제외] {title} ({period[:40]})")
             continue
         # '공고 2026-11-05' 같은 등록일은 마감일이 아니므로 period 검사 시 제외
         period_for_check = "" if period.startswith("공고 ") else period
@@ -1546,7 +1636,7 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
 
         inferred_age = str(info.get("inferred_age_group", ""))
         cur_age = str(course.get("age_group", ""))
-        if inferred_age in ("6~8세", "11~13세") and inferred_age != cur_age:
+        if inferred_age in ("6~8세", "11~13세", "전체") and inferred_age != cur_age:
             print(
                 f"[대상교정] {course.get('title', '')}: {cur_age} → {inferred_age} "
                 f"(상세페이지 대상: {extracted_target or '확인'})"
@@ -1562,10 +1652,10 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
 
 def filter_and_summarize_rule_based(
     candidates: list[dict],
-    target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
+    target_tracks: tuple[str, ...] = ("6~8세", "11~13세", "전체"),
     today: date | None = None,
 ) -> list[dict]:
-    """Gemini API를 사용할 수 없을 때 규칙·키워드 기반으로 신청형 수업을 6~8세 / 11~13세로 선별합니다."""
+    """Gemini API를 사용할 수 없을 때 규칙·키워드 기반으로 신청형 수업을 6~8세 / 11~13세 / 전체로 선별합니다."""
     today = today or datetime.now(KST).date()
     young_only_kw = ("6세", "7세", "8세", "유아", "예비초등", "저학년", "초등 1", "초등 2", "초1", "초2", "동화", "인형극")
     young_kw = young_only_kw + ("어린이", "초등", "가족", "생태")
@@ -1587,7 +1677,7 @@ def filter_and_summarize_rule_based(
         "종료",
     )
 
-    by_track: dict[str, list[dict]] = {"6~8세": [], "11~13세": []}
+    by_track: dict[str, list[dict]] = {"6~8세": [], "11~13세": [], "전체": []}
     seen_fp: set[str] = set()
     for item in candidates:
         raw = _normalize_ws(str(item.get("raw_text", "")))
@@ -1614,18 +1704,15 @@ def filter_and_summarize_rule_based(
         if not is_young and not is_older:
             continue
 
-        # 전학년 공통 수업은 두 트랙(6~8세, 11~13세) 중 적은 쪽에 균형 배분
+        # 두 연령대 모두 참여 가능한 공통 수업은 '전체' 트랙으로 분류
         if is_older and not is_young:
             track = "11~13세"
         elif is_young and not is_older:
             track = "6~8세"
+        elif "전체" in target_tracks:
+            track = "전체"
         else:
-            if "11~13세" in target_tracks and (
-                "6~8세" not in target_tracks or len(by_track["11~13세"]) <= len(by_track["6~8세"])
-            ):
-                track = "11~13세"
-            else:
-                track = "6~8세"
+            track = "11~13세" if "11~13세" in target_tracks else "6~8세"
 
         if track not in target_tracks or len(by_track[track]) >= 4:
             continue
@@ -1639,10 +1726,10 @@ def filter_and_summarize_rule_based(
                 "age_group": track,
                 "title": title,
                 "institution": item.get("source", "성남시 공공기관"),
-                "target": f"{track} 수준",
+                "target": "전체 (초등·가족 공통)" if track == "전체" else f"{track} 수준",
                 "period": f"공고 {found_date}" if found_date else "홈페이지 확인",
                 "summary": "",
-                "url": item.get("url") or BAEUMSOOP_LIST_URL,
+                "url": _normalize_course_url(item.get("url") or BAEUMSOOP_LIST_URL),
             }
         )
 
@@ -1682,9 +1769,9 @@ def filter_and_summarize_with_gemini(
     api_key: str,
     model: str,
     today_str: str,
-    target_tracks: tuple[str, ...] = ("6~8세", "11~13세"),
+    target_tracks: tuple[str, ...] = ("6~8세", "11~13세", "전체"),
 ) -> list[dict]:
-    """수집된 후보에서 사전 신청형 수업을 6~8세 / 11~13세 트랙별로 필터링·요약합니다."""
+    """수집된 후보에서 사전 신청형 수업을 6~8세 / 11~13세 / 전체 트랙별로 필터링·요약합니다."""
     trimmed = candidates[:60]
     tracks_desc = "\n".join(
         f"   - `{t}`: {AGE_TRACK_SPECS[t]['desc']}" for t in target_tracks
@@ -1700,10 +1787,11 @@ def filter_and_summarize_with_gemini(
    - 도서 대출·반납·희망도서·신착도서·시설공사·주차·채용·강사모집·입찰·보육교직원 교육 공지
    - 성인 전용, 시니어 전용, 0~5세 영아 전용([영아])
    - 신청기간(접수기간)이 오늘({today_str}) 이전으로 이미 지났거나 마감·종료된 수업
-3. 선별한 수업은 아래 요청된 연령 트랙 중 더 알맞은 쪽으로 정확히 분류하세요(각 트랙당 최대 4건):
+3. 선별한 수업은 아래 요청된 연령 트랙 중 가장 알맞은 쪽으로 정확히 분류하세요(각 트랙당 최대 4건):
 {tracks_desc}
+   - 초등 전학년(1~6학년), 어린이·가족 전체, 전연령 등 6~8세와 11~13세 **모두** 참여 가능한 수업은 반드시 `전체`로 분류하세요.
    - 육아종합지원센터의 [유아]/2020년생(만 6세) 포함 부모자녀체험·어린이극장·요리쿡·목공놀이는 `6~8세` 트랙으로 선별하세요.
-   - 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행) 강좌는 대상 학년/연령에 맞춰 `6~8세` 또는 `11~13세`로 분류하세요.
+   - 유스센터(판교·서현·정자·야탑·중원·수정·양지·은행) 강좌는 대상 학년/연령에 맞춰 `6~8세`, `11~13세`, 또는 `전체`로 분류하세요.
 4. 입력 데이터에 있는 사실과 URL만 사용하고, 없는 정보는 추측하지 마세요(불명확하면 "홈페이지 확인").
 5. 아래 JSON 스키마로만 응답하세요. 적합한 수업이 없으면 `{{"courses": []}}`를 반환하세요.
 
@@ -1711,10 +1799,10 @@ def filter_and_summarize_with_gemini(
   "courses": [
     {{
       "id": "입력 항목의 id 그대로 유지",
-      "age_group": "6~8세 또는 11~13세",
+      "age_group": "6~8세, 11~13세, 또는 전체",
       "title": "수업명 (25자 이내 간결하게)",
       "institution": "운영 기관명 (예: 판교환경생태학습원, 판교어린이도서관)",
-      "target": "대상 (예: 6~7세 유아, 초등 4~6학년)",
+      "target": "대상 (예: 6~7세 유아, 초등 4~6학년, 초등 1~6학년)",
       "period": "접수 또는 수업 일정 (짧게)",
       "summary": "수업 핵심 내용 1줄 (35자 이내)",
       "url": "입력 항목의 url 그대로 유지"
@@ -1871,6 +1959,7 @@ def _render_web_briefing_html(payload: dict) -> str:
     today_new_count = int(payload.get("today_new_count", 0))
     count_6 = int(payload.get("count_6_8", 0))
     count_11 = int(payload.get("count_11_13", 0))
+    count_all = int(payload.get("count_all", 0))
     # </script> 태그가 JSON 내부에 포함되더라도 스크립트 블록이 깨지지 않도록 안전 이스케이프
     safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
 
@@ -1880,9 +1969,9 @@ def _render_web_briefing_html(payload: dict) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>성남시 공공 교육·체험 데일리 브리핑</title>
-  <meta name="description" content="성남시 6~8세, 11~13세 사전 신청 가능 공공 교육·체험 수업 매일 자동 브리핑 ({updated_date})" />
+  <meta name="description" content="성남시 6~8세, 11~13세, 전체 대상 사전 신청 가능 공공 교육·체험 수업 매일 자동 브리핑 ({updated_date})" />
   <meta property="og:title" content="성남시 공공 교육·체험 데일리 브리핑" />
-  <meta property="og:description" content="6~8세({count_6}건) · 11~13세({count_11}건) 현재 신청 가능한 공공 수업 ({updated_date} 업데이트)" />
+  <meta property="og:description" content="6~8세({count_6}건) · 11~13세({count_11}건) · 전체({count_all}건) 현재 신청 가능한 공공 수업 ({updated_date} 업데이트)" />
   <meta property="og:type" content="website" />
   <style>
     :root {{
@@ -1898,6 +1987,8 @@ def _render_web_briefing_html(payload: dict) -> str:
       --young-fg: #92400e;
       --older-bg: #e0e7ff;
       --older-fg: #3730a3;
+      --all-bg: #e0f2fe;
+      --all-fg: #0369a1;
       --new-bg: #dcfce7;
       --new-fg: #166534;
       --radius: 16px;
@@ -2069,6 +2160,7 @@ def _render_web_briefing_html(payload: dict) -> str:
     }}
     .badge-young {{ background: var(--young-bg); color: var(--young-fg); }}
     .badge-older {{ background: var(--older-bg); color: var(--older-fg); }}
+    .badge-all {{ background: var(--all-bg); color: var(--all-fg); }}
     .badge-new {{ background: var(--new-bg); color: var(--new-fg); }}
     .badge-inst {{
       background: var(--surface-soft);
@@ -2167,21 +2259,23 @@ def _render_web_briefing_html(payload: dict) -> str:
         </div>
         <button class="share-btn" id="shareBtn" type="button">🔗 페이지 공유</button>
       </div>
-      <div class="meta-row">
+      <div class="meta-row" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
         <div class="stat"><span class="val">{total_count}건</span><span class="lbl">현재 신청 가능</span></div>
         <div class="stat"><span class="val">{today_new_count}건</span><span class="lbl">오늘 신규</span></div>
         <div class="stat"><span class="val">{count_6}건</span><span class="lbl">🐣 6~8세</span></div>
         <div class="stat"><span class="val">{count_11}건</span><span class="lbl">🚀 11~13세</span></div>
+        <div class="stat"><span class="val">{count_all}건</span><span class="lbl">👨‍👩‍👧‍👦 전체</span></div>
       </div>
       <div class="updated-badge">🕒 최종 업데이트: {updated_at} (신청기간 만료 항목 자동 제외)</div>
     </header>
 
     <section class="controls" aria-label="필터 및 검색">
       <div class="tabs" id="filterTabs">
-        <button class="tab active" type="button" data-filter="all">전체 ({total_count})</button>
+        <button class="tab active" type="button" data-filter="all">모두 ({total_count})</button>
         <button class="tab" type="button" data-filter="today">✨ 오늘 신규 ({today_new_count})</button>
         <button class="tab" type="button" data-filter="6~8세">🐣 6~8세 ({count_6})</button>
         <button class="tab" type="button" data-filter="11~13세">🚀 11~13세 ({count_11})</button>
+        <button class="tab" type="button" data-filter="전체">👨‍👩‍👧‍👦 전체 ({count_all})</button>
       </div>
       <div class="search-box">
         <input id="searchInput" type="search" placeholder="기관명·수업명 검색 (예: 유스센터, 육아, 도서관, 생태)" />
@@ -2233,7 +2327,7 @@ def _render_web_briefing_html(payload: dict) -> str:
         const q = searchQuery.trim().toLowerCase();
         const filtered = courses.filter((c) => {{
           if (activeFilter === "today" && !c.is_new_today) return false;
-          if ((activeFilter === "6~8세" || activeFilter === "11~13세") && c.age_group !== activeFilter) return false;
+          if ((activeFilter === "6~8세" || activeFilter === "11~13세" || activeFilter === "전체") && c.age_group !== activeFilter) return false;
           if (q) {{
             const hay = [c.title, c.institution, c.target, c.period, c.summary, c.age_group]
               .join(" ")
@@ -2248,7 +2342,7 @@ def _render_web_briefing_html(payload: dict) -> str:
           emptyEl.hidden = false;
           emptyMsg.textContent =
             activeFilter === "today" && !q
-              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '전체' 탭에서 현재 신청 가능한 최근 수업을 확인해 보세요."
+              ? "오늘(" + updatedDate + ") 새로 등록된 수업이 없습니다. '모두' 탭에서 현재 신청 가능한 최근 수업을 확인해 보세요."
               : "조건에 맞는 수업이 없습니다.";
           return;
         }}
@@ -2256,10 +2350,12 @@ def _render_web_briefing_html(payload: dict) -> str:
         emptyEl.hidden = true;
         listEl.innerHTML = filtered
           .map((c) => {{
-            const isYoung = c.age_group === "6~8세";
-            const trackBadge = isYoung
-              ? '<span class="badge badge-young">🐣 6~8세</span>'
-              : '<span class="badge badge-older">🚀 11~13세</span>';
+            const trackBadge =
+              c.age_group === "6~8세"
+                ? '<span class="badge badge-young">🐣 6~8세</span>'
+                : c.age_group === "전체"
+                  ? '<span class="badge badge-all">👨‍👩‍👧‍👦 전체</span>'
+                  : '<span class="badge badge-older">🚀 11~13세</span>';
             const newBadge = c.is_new_today
               ? '<span class="badge badge-new">NEW 오늘</span>'
               : "";
@@ -2341,11 +2437,112 @@ def _render_web_briefing_html(payload: dict) -> str:
 """
 
 
+def _render_go_redirect_html() -> str:
+    """카카오톡 '신청 바로가기' 버튼의 도메인 제한을 우회해 허용된 성남시 공공기관 페이지로 안전하게 이동하는 정적 리다이렉트 페이지(docs/go.html)를 생성합니다."""
+    allowed_json = json.dumps(list(ALLOWED_REDIRECT_DOMAIN_SUFFIXES), ensure_ascii=False)
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>신청 페이지로 이동 중...</title>
+  <style>
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f6f8fc;
+      color: #0f172a;
+      font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, sans-serif;
+      padding: 20px;
+    }}
+    .box {{
+      max-width: 440px;
+      width: 100%;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 24px;
+      text-align: center;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+    }}
+    h1 {{ margin: 0 0 10px; font-size: 1.1rem; }}
+    p {{ margin: 0 0 18px; font-size: 0.9rem; color: #475569; word-break: break-all; }}
+    a.btn {{
+      display: inline-block;
+      padding: 11px 18px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.92rem;
+    }}
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1 id="title">신청 페이지로 이동 중입니다...</h1>
+    <p id="desc">잠시만 기다려 주세요.</p>
+    <a id="btn" class="btn" href="./index.html">신청 페이지 바로가기</a>
+  </div>
+  <script>
+    (function () {{
+      const allowed = {allowed_json};
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get("u") || "").trim();
+      const btn = document.getElementById("btn");
+      const title = document.getElementById("title");
+      const desc = document.getElementById("desc");
+
+      function isAllowed(urlStr) {{
+        try {{
+          const u = new URL(urlStr);
+          if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+          const host = u.hostname.toLowerCase();
+          return allowed.some((suffix) => host === suffix || host.endsWith("." + suffix));
+        }} catch (_) {{
+          return false;
+        }}
+      }}
+
+      if (raw && isAllowed(raw)) {{
+        btn.href = raw;
+        desc.textContent = raw;
+        window.location.replace(raw);
+      }} else {{
+        title.textContent = "성남시 공공 교육 브리핑으로 이동합니다";
+        desc.textContent = "유효한 신청 링크가 없어 전체 브리핑 목록으로 이동합니다.";
+        btn.href = "./index.html";
+        btn.textContent = "브리핑 목록 보기";
+        window.location.replace("./index.html");
+      }}
+    }})();
+  </script>
+</body>
+</html>
+"""
+
+
+def _build_kakao_button_url(course_url: str, web_url: str) -> str:
+    """카카오톡 '신청 바로가기' 버튼이 GitHub Pages(go.html) 1개 도메인 등록만으로 모든 공공기관으로 이동하도록 URL을 생성합니다."""
+    clean_course = _normalize_course_url(course_url)
+    base_web = (web_url or DEFAULT_WEB_BRIEFING_URL).rstrip("/")
+    if not clean_course.startswith(("http://", "https://")):
+        return f"{base_web}/"
+    if clean_course.startswith(base_web):
+        return clean_course
+    encoded = urllib.parse.quote(clean_course, safe="")
+    return f"{base_web}/go.html?u={encoded}"
+
+
 def update_web_briefing(
     new_courses: list[dict],
     now_kst: datetime,
 ) -> dict:
-    """오늘 신규 강좌와 기존 신청 가능 강좌를 합쳐 docs/courses.json 및 docs/index.html을 갱신합니다."""
+    """오늘 신규 강좌와 기존 신청 가능 강좌를 합쳐 docs/courses.json, docs/index.html, docs/go.html을 갱신합니다."""
     today = now_kst.date()
     today_str = today.strftime("%Y-%m-%d")
     updated_at_str = now_kst.strftime("%Y-%m-%d %H:%M KST")
@@ -2364,7 +2561,7 @@ def update_web_briefing(
             return
         if any(ex in title for ex in NON_CLASS_EXCLUDE_KEYWORDS):
             return
-        url = _normalize_ws(str(raw_c.get("url", "")))
+        url = _normalize_course_url(str(raw_c.get("url", "")))
         if not url.startswith(("http://", "https://")):
             url = BAEUMSOOP_LIST_URL
         if not _is_valid_post_url(url):
@@ -2429,15 +2626,16 @@ def update_web_briefing(
     for c in existing:
         _add_course(c, is_new_today=False)
 
-    track_order = {"6~8세": 0, "11~13세": 1}
-    # 오늘 신규 우선 → 최신 수집일 우선 → 같은 날이면 6~8세 → 11~13세 순 정렬
-    merged.sort(key=lambda c: track_order.get(c["age_group"], 2))
+    track_order = {"6~8세": 0, "11~13세": 1, "전체": 2}
+    # 오늘 신규 우선 → 최신 수집일 우선 → 같은 날이면 6~8세 → 11~13세 → 전체 순 정렬
+    merged.sort(key=lambda c: track_order.get(c["age_group"], 3))
     merged.sort(key=lambda c: c["first_seen"], reverse=True)
     merged.sort(key=lambda c: 0 if c["is_new_today"] else 1)
     merged = merged[:MAX_WEB_COURSES]
 
     count_6 = sum(1 for c in merged if c["age_group"] == "6~8세")
     count_11 = sum(1 for c in merged if c["age_group"] == "11~13세")
+    count_all = sum(1 for c in merged if c["age_group"] == "전체")
     today_new_count = sum(1 for c in merged if c["is_new_today"])
 
     payload = {
@@ -2448,6 +2646,7 @@ def update_web_briefing(
         "today_new_count": today_new_count,
         "count_6_8": count_6,
         "count_11_13": count_11,
+        "count_all": count_all,
         "courses": merged,
     }
 
@@ -2458,9 +2657,10 @@ def update_web_briefing(
         encoding="utf-8",
     )
     WEB_HTML_PATH.write_text(_render_web_briefing_html(payload), encoding="utf-8")
+    WEB_GO_PATH.write_text(_render_go_redirect_html(), encoding="utf-8")
     print(
         f"[웹페이지] docs/index.html 갱신 완료 "
-        f"(전체 {len(merged)}건 / 오늘 신규 {today_new_count}건 | 6~8세 {count_6}건 · 11~13세 {count_11}건)"
+        f"(전체 {len(merged)}건 / 오늘 신규 {today_new_count}건 | 6~8세 {count_6}건 · 11~13세 {count_11}건 · 전체 {count_all}건)"
     )
     return payload
 
@@ -2494,13 +2694,13 @@ def format_briefing_messages(
         ]
 
     messages: list[dict] = []
-    # 6~8세 트랙 먼저, 그다음 11~13세 트랙 순으로 정렬
-    track_order = {"6~8세": 0, "11~13세": 1}
+    # 6~8세 → 11~13세 → 전체 트랙 순으로 정렬
+    track_order = {"6~8세": 0, "11~13세": 1, "전체": 2}
     sorted_courses = sorted(
         courses,
         key=lambda c: track_order.get(
             _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", ""))),
-            2,
+            3,
         ),
     )
 
@@ -2513,7 +2713,7 @@ def format_briefing_messages(
 
     for c in sorted_courses:
         grp = _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
-        spec = AGE_TRACK_SPECS.get(grp, AGE_TRACK_SPECS["6~8세"])
+        spec = AGE_TRACK_SPECS.get(grp, AGE_TRACK_SPECS["전체"])
         track_counters[grp] = track_counters.get(grp, 0) + 1
         idx = track_counters[grp]
         total = track_totals[grp]
@@ -2523,9 +2723,10 @@ def format_briefing_messages(
         target = _normalize_ws(str(c.get("target", "")))
         period = _normalize_ws(str(c.get("period", "")))
         summary = _normalize_ws(str(c.get("summary", "")))
-        course_url = _normalize_ws(str(c.get("url", "")))
+        course_url = _normalize_course_url(str(c.get("url", "")))
         if not course_url.startswith(("http://", "https://")):
             course_url = BAEUMSOOP_LIST_URL
+        button_url = _build_kakao_button_url(course_url, web_url)
 
         prefix = (
             f"{spec['emoji']} [{spec['label']} {idx}/{total}] ({today_str})"
@@ -2550,7 +2751,7 @@ def format_briefing_messages(
             messages.append(
                 {
                     "text": combined,
-                    "url": course_url,
+                    "url": button_url,
                     "button_title": "신청 바로가기",
                 }
             )
@@ -2561,7 +2762,7 @@ def format_briefing_messages(
             messages.append(
                 {
                     "text": body,
-                    "url": course_url,
+                    "url": button_url,
                     "button_title": "신청 바로가기",
                 }
             )
@@ -2571,7 +2772,7 @@ def format_briefing_messages(
             messages.append(
                 {
                     "text": link_msg,
-                    "url": course_url,
+                    "url": button_url,
                     "button_title": "신청 바로가기",
                 }
             )
@@ -2906,9 +3107,9 @@ def main() -> int:
         send_mode = "both"
 
     target_tracks = (
-        ("6~8세",)
+        ("6~8세", "전체")
         if args.age == "6"
-        else (("11~13세",) if args.age == "11" else ("6~8세", "11~13세"))
+        else (("11~13세", "전체") if args.age == "11" else ("6~8세", "11~13세", "전체"))
     )
     print(
         f"=== 성남시 교육 브리핑 에이전트 시작 ({now_kst.strftime('%Y-%m-%d %H:%M KST')} | 트랙: {', '.join(target_tracks)} | 대상: {send_mode}) ==="
@@ -3005,7 +3206,8 @@ def main() -> int:
         missing_tracks = tuple(
             t
             for t in target_tracks
-            if sum(
+            if t in ("6~8세", "11~13세")
+            and sum(
                 1
                 for c in selected_courses
                 if _normalize_age_group(str(c.get("age_group", "")), str(c.get("target", "")))
@@ -3042,7 +3244,7 @@ def main() -> int:
             continue
         if any(ex in title for ex in NON_CLASS_EXCLUDE_KEYWORDS):
             continue
-        raw_url = _normalize_ws(str(course.get("url", "")))
+        raw_url = _normalize_course_url(str(course.get("url", "")))
         if raw_url and not _is_valid_post_url(raw_url):
             continue
         grp = _normalize_age_group(
@@ -3078,7 +3280,11 @@ def main() -> int:
 
     cnt_6 = sum(1 for c in final_courses if c["age_group"] == "6~8세")
     cnt_11 = sum(1 for c in final_courses if c["age_group"] == "11~13세")
-    print(f"[요약] 최종 선별 신규 수업: 총 {len(final_courses)}건 (6~8세: {cnt_6}건 / 11~13세: {cnt_11}건)")
+    cnt_all = sum(1 for c in final_courses if c["age_group"] == "전체")
+    print(
+        f"[요약] 최종 선별 신규 수업: 총 {len(final_courses)}건 "
+        f"(6~8세: {cnt_6}건 / 11~13세: {cnt_11}건 / 전체: {cnt_all}건)"
+    )
 
     # 공유용 웹페이지(docs/index.html, docs/courses.json) 갱신
     if (not args.dry_run and not args.no_save) or args.build_web:
