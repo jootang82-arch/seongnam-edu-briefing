@@ -1,10 +1,8 @@
 name: Daily Seongnam Education Briefing
 
 on:
-  schedule:
-    # 매일 오전 7시 37분 (KST, UTC+9) = 전날 22:37 (UTC)
-    # 정각(0 23 * * *)은 GitHub Actions 혼잡으로 수 시간 지연되어 비정각으로 설정
-    - cron: "37 22 * * *"
+  # 정기 실행은 GitHub 자체 schedule 크론의 수 시간 지연을 피하기 위해
+  # 외부 cron-job.org 에서 매일 KST 08:00에 workflow_dispatch API를 호출합니다.
   workflow_dispatch:
     inputs:
       send_empty:
@@ -74,6 +72,7 @@ jobs:
           KAKAO_FRIEND_UUIDS: ${{ secrets.KAKAO_FRIEND_UUIDS }}
           KAKAO_FRIEND_NAMES: ${{ secrets.KAKAO_FRIEND_NAMES }}
           SEND_EMPTY_BRIEFING: ${{ inputs.send_empty || 'true' }}
+          ENABLE_GEMINI_WEB_SEARCH: ${{ secrets.ENABLE_GEMINI_WEB_SEARCH || 'false' }}
           WEB_BRIEFING_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
           EXTRA_ARGS=""

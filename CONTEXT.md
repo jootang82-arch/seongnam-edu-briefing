@@ -7,16 +7,16 @@
 ## 2. 현재 파일 구조
 - `agent.py`: Python 표준 라이브러리 기반 수집·요약·웹페이지 생성·카카오톡 발송 메인 스크립트
   - 기본 Gemini 모델: `gemini-3.5-flash-lite` (폴백 모델 지원)
-  - 1차 Gemini 필터링과 2차 Gemini 웹 검색(Google Search Grounding) 예외 분리 (웹 검색 429 발생 시에도 1차 선별 결과 유지, 할당량 초과 시 불필요한 추가 트랙 호출 중단)
+  - 1차 Gemini 필터링과 2차 Gemini 웹 검색(Google Search Grounding) 예외 분리 (무료 등급 429 방지를 위해 2차 웹 검색은 기본 비활성화 `ENABLE_GEMINI_WEB_SEARCH=false`, `--web-search` 또는 환경변수로 활성화 가능)
   - 구형 `.go.kr`/`.or.kr` SSL/TLS 호환(`@SECLEVEL=1`) 지원 및 생태원·박물관·청소년청년재단·성남아트센터 직접 수집 경로 보강
   - **신청기간 만료 필터(`filter_expired_courses`)**: 제목·일정·요약 및 상세페이지 `접수기간`/`운영기간`을 검증해 신청기간이 지났거나 마감된 항목 제외
   - **공유용 웹페이지 생성(`update_web_briefing`)**: 실행 시 `docs/index.html`, `docs/courses.json`, `docs/.nojekyll` 자동 갱신 (오늘 신규 + 최근 45일 이내 신청 가능 누적 수업, 만료 항목 자동 제거, 연령 탭/검색/공유 버튼 지원)
   - 발송 기본값: 나 + 친구 동시 발송 (`KAKAO_SEND_MODE` 기본값 `both`, 친구 조회 실패 시 `me`로 자동 폴백, 웹페이지 공유 링크 포함, Actions 로그에서 친구 닉네임·UUID 마스킹)
-  - CLI 옵션: `--dry-run`, `--ignore-seen`, `--send-empty`, `--build-web`, `--to (me|friends|both)` 등 지원
+  - CLI 옵션: `--dry-run`, `--ignore-seen`, `--send-empty`, `--build-web`, `--web-search`, `--to (me|friends|both)` 등 지원
 - `docs/`: GitHub Pages 정적 웹 브리핑 출력 디렉토리 (`index.html`, `courses.json`, `.nojekyll`)
   - 공개 예정 URL: `https://jootang82-arch.github.io/seongnam-edu-briefing/`
 - `seen_posts.json`: 이미 안내한 강좌 중복 방지 기록 (Actions 실행 후 `docs/`와 함께 자동 커밋 `[skip ci]`)
-- `.github/workflows/daily_briefing.yml`: 매일 KST 오전 7시 37분(`cron: "37 22 * * *"`, 정각 지연 회피) 자동 실행 및 수동 테스트(`workflow_dispatch`: `send_empty`(기본 `true`), `dry_run`, `send_to`, `ignore_seen`), `WEB_BRIEFING_URL` 자동 주입, `seen_posts.json`/`docs/` 자동 커밋 및 `actions/deploy-pages@v4` 자동 배포
+- `.github/workflows/daily_briefing.yml`: 외부 크론(`cron-job.org`) 및 수동 테스트용 `workflow_dispatch` 트리거(`send_empty`(기본 `true`), `dry_run`, `send_to`, `ignore_seen`), `ENABLE_GEMINI_WEB_SEARCH`(기본 `false`) 및 `WEB_BRIEFING_URL` 자동 주입, `seen_posts.json`/`docs/` 자동 커밋 및 `actions/deploy-pages@v4` 자동 배포 (GitHub 자체 `schedule` 크론의 5~6시간 지연·누락 회피를 위해 `schedule` 제거)
 - `GEMINI.md`: Antigravity 자동 로드 규칙 (`CONTEXT.md` 자동 포함 및 작업 후 최신화 지침)
 - 로컬 전용(`.gitignore` 제외): `get_token.py`, `test_send_msg.py`
 
@@ -37,8 +37,11 @@
   - 카카오톡 메시지에 공유용 웹페이지 링크(`WEB_BRIEFING_URL`) 포함 및 Actions 로그 친구 닉네임·UUID 마스킹 적용.
   - 저장소 Public 전환 및 `https://jootang82-arch.github.io/seongnam-edu-briefing/` 배포 확인.
   - `daily_briefing.yml`에 `actions/configure-pages@v5` + `actions/upload-pages-artifact@v3` + `actions/deploy-pages@v4` 자동 배포 잡 추가(`GITHUB_TOKEN` 푸시 시 브랜치 빌드 미트리거 문제 해결).
+- **2026-11-29 정시 발송(외부 크론 대응) 및 무료 등급 429 경고 정리 완료**:
+  - GitHub Actions `schedule` 크론이 매일 5.5~6.5시간 지연·누락되는 문제를 확인하고, `daily_briefing.yml`에서 `schedule` 제거(`cron-job.org` → `workflow_dispatch` API 호출 방식 전환).
+  - Gemini 무료 등급에서 Google Search Grounding 한도가 0이라 매번 6개 모델에서 `HTTP 429`가 발생하던 2차 웹 검색을 기본 비활성화(`ENABLE_GEMINI_WEB_SEARCH=false`, `--web-search` 옵션 제공).
 
 ## 4. 향후 확인 / 남은 작업
+- `cron-job.org`에 매일 KST 08:00 GitHub `workflow_dispatch` 호출 등록 (GitHub Fine-grained PAT: 해당 저장소 `Actions: Read and write` 권한만 부여).
 - GitHub 저장소 **Settings → Pages → Source**를 `Deploy from a branch`에서 **`GitHub Actions`** 로 전환해 매일 실행 직후 자동 재배포 활성화.
 - (선택) 카카오 디벨로퍼스 Web 플랫폼 도메인에 `https://jootang82-arch.github.io` 등록 시 카톡 '웹 브리핑 보기' 버튼 바로 이동 가능.
-- 비정각 `cron`(`37 22 * * *`) 적용 후 실제 KST 오전 7:37~8:00대 발송 지연 개선 여부 모니터링(지연 지속 시 `cron-job.org` 등 외부 크론 연동 검토).

@@ -2360,6 +2360,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="--dry-run과 함께 실행해도 공유용 웹페이지(docs/index.html, docs/courses.json)를 갱신",
     )
+    parser.add_argument(
+        "--web-search",
+        action="store_true",
+        help="Gemini Google Search Grounding(2차 웹 검색 보완) 활성화 (무료 등급에서는 한도 0일 수 있음)",
+    )
     return parser.parse_args()
 
 
@@ -2463,7 +2468,11 @@ def main() -> int:
                     unseen_raw, target_tracks, today=today_date
                 )
 
-        # 각 연령 트랙별로 직접 수집 결과가 2건 미만이면 웹 검색으로 보완 (실패해도 1차 결과 유지)
+        # 각 연령 트랙별로 직접 수집 결과가 2건 미만이면 옵션 활성화 시 웹 검색으로 보완 (실패해도 1차 결과 유지)
+        enable_web_search = (
+            args.web_search
+            or os.getenv("ENABLE_GEMINI_WEB_SEARCH", "false").strip().lower() == "true"
+        )
         missing_tracks = tuple(
             t
             for t in target_tracks
@@ -2475,7 +2484,7 @@ def main() -> int:
             )
             < 2
         )
-        if missing_tracks:
+        if missing_tracks and enable_web_search:
             try:
                 grounding_courses = discover_via_gemini_search(
                     gemini_api_key, gemini_model, today_str, seen_set, missing_tracks
@@ -2483,6 +2492,11 @@ def main() -> int:
                 selected_courses.extend(grounding_courses)
             except Exception as exc:
                 print(f"[경고] Gemini 웹 검색 보완 실패({exc}) — 1차 선별 결과를 유지합니다.")
+        elif missing_tracks:
+            print(
+                "[안내] Gemini 2차 웹 검색(Grounding)은 비활성화 상태입니다 "
+                "(활성화: ENABLE_GEMINI_WEB_SEARCH=true 또는 --web-search)."
+            )
     else:
         selected_courses = filter_and_summarize_rule_based(
             unseen_raw, target_tracks, today=today_date
