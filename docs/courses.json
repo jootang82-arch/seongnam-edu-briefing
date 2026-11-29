@@ -1,15 +1,29 @@
 {
-  "updated_at": "2026-11-29 11:45 KST",
-  "updated_date": "2026-11-29",
+  "updated_at": "2026-11-30 08:00 KST",
+  "updated_date": "2026-11-30",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
   "total_count": 6,
-  "today_new_count": 2,
-  "count_open": 3,
-  "count_upcoming": 3,
+  "today_new_count": 0,
+  "count_open": 4,
+  "count_upcoming": 2,
   "count_6_8": 2,
   "count_11_13": 2,
   "count_all": 2,
   "courses": [
+    {
+      "id": "post:www.sneducare.or.kr:9596",
+      "age_group": "6~8세",
+      "apply_status": "접수중",
+      "apply_start_date": "2026-11-30",
+      "title": "부모자녀체험 포일아트 크리스마스",
+      "institution": "성남시 육아종합지원센터",
+      "target": "2020~2022년생 유아 및 부모",
+      "period": "11/30 접수",
+      "summary": "포일아트 크리스마스 카드 만들기",
+      "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9596",
+      "first_seen": "2026-11-29",
+      "is_new_today": false
+    },
     {
       "id": "snlib:211020",
       "age_group": "11~13세",
@@ -64,21 +78,7 @@
       "summary": "전래국악 인형극 관람 및 체험",
       "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9602",
       "first_seen": "2026-11-29",
-      "is_new_today": true
-    },
-    {
-      "id": "post:www.sneducare.or.kr:9596",
-      "age_group": "6~8세",
-      "apply_status": "접수예정",
-      "apply_start_date": "2026-11-30",
-      "title": "부모자녀체험 포일아트 크리스마스",
-      "institution": "성남시 육아종합지원센터",
-      "target": "2020~2022년생 유아 및 부모",
-      "period": "11/30 접수",
-      "summary": "포일아트 크리스마스 카드 만들기",
-      "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9596",
-      "first_seen": "2026-11-29",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211283",
