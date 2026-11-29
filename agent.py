@@ -412,6 +412,7 @@ NON_CLASS_URL_PATTERNS = (
     "/space/rsvt/",
     "/eqpmnt/rsvt/",
     "reviewlist",
+    "exhibition",
     "#none",
 )
 
@@ -996,10 +997,34 @@ _APP_PERIOD_LABEL_RE = re.compile(
     r"(?:접수|신청|모집|예약)\s*(?:기간|일정|일시|마감)\s*[:：]?\s*([^\n]{4,140})"
 )
 _OP_PERIOD_LABEL_RE = re.compile(
-    r"(?:운영|교육|강의|수업)\s*(?:기간|일정|일시)\s*[:：]?\s*([^\n]{4,140})"
+    r"(?:운영|교육|강의|수업|공연)\s*(?:기간|일정|일시)\s*[:：]?\s*([^\n]{4,140})"
+)
+_STANDALONE_DATE_LABEL_RE = re.compile(
+    r"(?:^|[\s⭐✔◆▪●○□☐])일시\s*[:：]\s*([^\n]{4,100})"
+)
+_TARGET_LABEL_RE = re.compile(
+    r"(?:신청|모집|교육|수강|참여|공연|강의)?\s*(?:대상|신청가능연령)(?:\s*[:：]\s*|\s+)([^\n]{2,100})"
 )
 _SECTION_STOP_RE = re.compile(
-    r"(?:☐|□|■|●|○|※|✔|▪|▶|▷|운영\s*기간|교육\s*기간|강의\s*일정|수업\s*일정|모집\s*방법|접수\s*방법|신청\s*방법|모집\s*대상|대상|장소|문\s*의|수강료|참가비)"
+    r"(?:☐|□|■|●|○|※|✔|▪|▶|▷|⭐|◆|운영\s*기간|교육\s*기간|강의\s*일정|수업\s*일정|모집\s*방법|접수\s*방법|신청\s*방법|접수\s*방식|모집\s*대상|공연\s*대상|대상|장소|문\s*의|수강료|참가비|교육비|납부방법|인원수제한|인원제한|관심항목|대기접수|수강신청|모집인원|정원|신청\s*링크|강사|주제|목록\s*이전글)"
+)
+_EXPLICIT_YMD_RE = re.compile(
+    r"(?<![0-9])(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?(?![0-9])"
+)
+_CHILD_GRADE_RANGE_RE = re.compile(
+    r"(?:초등(?:학생)?|초)\s*(\d)\s*[~\-–—]\s*(?:초등?|초)?\s*(\d)\s*학년?"
+)
+_CHILD_GRADE_MIN_RE = re.compile(
+    r"(?:초등(?:학생)?|초)\s*(\d)\s*학년?\s*이상"
+)
+_AGE_RANGE_RE = re.compile(
+    r"(?:만\s*)?(\d{1,2})\s*[~\-–—]\s*(\d{1,2})\s*세"
+)
+_BIRTH_YEAR_RANGE_RE = re.compile(
+    r"(20\d{2})\s*[~\-–—]\s*(20\d{2})\s*년생?"
+)
+_CAPACITY_FULL_RE = re.compile(
+    r"정원\s*(\d+)\s*명?\s*/\s*총\s*(\d+)\s*명?"
 )
 
 
@@ -1115,67 +1140,344 @@ def _trim_labeled_snippet(raw_snippet: str) -> str:
     return _normalize_ws(snippet)[:90]
 
 
-def _inspect_detail_page_period(url: str, today: date) -> tuple[bool, str, str]:
-    """상세 페이지에서 접수기간/운영기간을 확인해 신청기간 만료 여부를 판별합니다.
+def _extract_start_dates(text: str, today: date) -> list[date]:
+    """텍스트에서 기간 시작일 또는 단일 일자를 추출합니다."""
+    if not text:
+        return []
+    found: list[date] = []
+    for m in _RANGE_MD_RE.finditer(text):
+        sy, sm, sd, _, _, _ = m.groups()
+        sm_i, sd_i = int(sm), int(sd)
+        sy_i = int(sy) if sy else _infer_year_for_month(sm_i, today)
+        dt = _safe_date(sy_i, sm_i, sd_i)
+        if dt is not None:
+            found.append(dt)
+    for m in _RANGE_SAME_MONTH_RE.finditer(text):
+        sy, sm, sd, _ = m.groups()
+        sm_i, sd_i = int(sm), int(sd)
+        sy_i = int(sy) if sy else _infer_year_for_month(sm_i, today)
+        dt = _safe_date(sy_i, sm_i, sd_i)
+        if dt is not None:
+            found.append(dt)
+    if not found:
+        for m in _EXPLICIT_YMD_RE.finditer(text):
+            y_i, m_i, d_i = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            dt = _safe_date(y_i, m_i, d_i)
+            if dt is not None:
+                found.append(dt)
+    return found
 
-    Returns:
-        (is_expired, reason, extracted_app_period)
-    """
+
+def _extract_main_body(body: str) -> str:
+    """상단 메뉴·하단 푸터의 오탐 키워드를 배제하고 실제 게시글 본문 영역만 잘라냅니다."""
+    start_markers = (
+        "게시물 상세화면",
+        "게시물 상세",
+        "교육시간",
+        "강좌횟수",
+        "강좌소개",
+        "작성일",
+    )
+    start_idx = 0
+    for marker in start_markers:
+        pos = body.find(marker)
+        if pos != -1:
+            start_idx = pos
+            break
+
+    sliced = body[start_idx:]
+    end_markers = (
+        "강사소개",
+        "목록 이전글",
+        "목록 배너모음",
+        "콘텐츠 만족도 조사",
+        "개인정보처리방침",
+    )
+    end_idx = len(sliced)
+    for marker in end_markers:
+        pos = sliced.find(marker)
+        if pos > 40 and pos < end_idx:
+            end_idx = pos
+    return sliced[:end_idx]
+
+
+def _classify_target_text(
+    target_text: str, main_body: str, today: date
+) -> tuple[str, bool, str]:
+    """추출된 모집 대상 텍스트와 본문으로 (추천 트랙, 아동/청소년 제외 여부, 제외 사유)를 판별합니다."""
+    t = _normalize_ws(target_text)
+    body_no_lib = re.sub(r"[가-힣]*어린이도서관", "", main_body)
+
+    # 1) 명백한 직장인/성인 전용 강좌 제외
+    if any(kw in main_body for kw in ("퇴근 후", "직장인", "성인 전용", "성인전용")):
+        has_child_in_body = bool(
+            _CHILD_GRADE_RANGE_RE.search(main_body)
+            or _CHILD_GRADE_MIN_RE.search(main_body)
+            or any(kw in body_no_lib for kw in ("유아", "어린이", "초등", "청소년", "중학생"))
+        )
+        if not has_child_in_body:
+            return "", True, "성인/직장인 전용 강좌"
+
+    # 2) '기타 (전체)' / '성인' / '일반인' 등 아동 언급 없는 성인/일반 강좌 제외
+    if t and re.fullmatch(r"(?:기타\s*\(?전체\)?|성인.*|일반인?|만\s*19세.*|청년.*)", t):
+        has_child_in_body = bool(
+            _CHILD_GRADE_RANGE_RE.search(main_body)
+            or _CHILD_GRADE_MIN_RE.search(main_body)
+            or any(kw in body_no_lib for kw in ("유아", "어린이", "초등", "청소년", "중학생", "가족"))
+        )
+        if not has_child_in_body:
+            return "", True, f"아동/청소년 대상 아님({t[:24]})"
+
+    if not t:
+        return "", False, ""
+
+    # 3) 출생연도 범위(예: 2020~2024년생, 2022~2025년생)
+    by_m = _BIRTH_YEAR_RANGE_RE.search(t)
+    if by_m:
+        y1, y2 = int(by_m.group(1)), int(by_m.group(2))
+        min_y, max_y = min(y1, y2), max(y1, y2)
+        oldest_age = today.year - min_y
+        youngest_age = today.year - max_y
+        if oldest_age < 6:
+            return "", True, f"0~5세 영아 전용({min_y}~{max_y}년생)"
+        if youngest_age > 13:
+            return "", True, f"14세 이상 대상({min_y}~{max_y}년생)"
+        if oldest_age <= 9:
+            return "6~8세", False, ""
+        if youngest_age >= 10:
+            return "11~13세", False, ""
+
+    # 4) 초등 학년 범위(예: 초등학생 3~6학년, 초1~2학년)
+    gr_m = _CHILD_GRADE_RANGE_RE.search(t)
+    if gr_m:
+        g1, g2 = int(gr_m.group(1)), int(gr_m.group(2))
+        min_g, max_g = min(g1, g2), max(g1, g2)
+        if min_g >= 3 and max_g >= 4:
+            return "11~13세", False, ""
+        if max_g <= 3:
+            return "6~8세", False, ""
+        return "", False, ""
+
+    # 5) 초등 N학년 이상(예: 초등 4학년 이상 권장)
+    gmin_m = _CHILD_GRADE_MIN_RE.search(t)
+    if gmin_m:
+        min_g = int(gmin_m.group(1))
+        if min_g >= 3:
+            return "11~13세", False, ""
+
+    # 6) 만 나이 범위(예: 6~7세, 11~13세, 0~5세, 14~24세)
+    age_m = _AGE_RANGE_RE.search(t)
+    if age_m:
+        a1, a2 = int(age_m.group(1)), int(age_m.group(2))
+        min_a, max_a = min(a1, a2), max(a1, a2)
+        if max_a < 6:
+            return "", True, f"0~5세 영유아 전용({min_a}~{max_a}세)"
+        if min_a >= 14:
+            return "", True, f"14세 이상 전용({min_a}~{max_a}세)"
+        if max_a <= 9:
+            return "6~8세", False, ""
+        if min_a >= 10:
+            return "11~13세", False, ""
+
+    # 7) 키워드 기반 판별
+    if any(kw in t for kw in ("[영아]", "영아 전용", "영아전용")):
+        return "", True, f"영아 전용({t[:24]})"
+    if any(kw in t for kw in ("고학년", "중학생", "중등", "청소년")) and not any(
+        kw in t for kw in ("유아", "저학년", "초1", "초2", "어린이")
+    ):
+        return "11~13세", False, ""
+    if any(kw in t for kw in ("유아", "저학년", "예비초등", "6~7세", "어린이 및 학부모")) and not any(
+        kw in t for kw in ("고학년", "중학생", "중등")
+    ):
+        return "6~8세", False, ""
+
+    return "", False, ""
+
+
+def _extract_target_from_body(main_body: str) -> str:
+    """상세 페이지 본문에서 실제 모집 대상(연령/학년) 문구를 추출합니다."""
+    # 1) 라벨 기반 대상 문구 우선
+    for m in _TARGET_LABEL_RE.finditer(main_body):
+        snip = _trim_labeled_snippet(m.group(1))
+        if not snip:
+            continue
+        # 테이블 헤더('강의명 대상 강의일정 강의실') 및 조사('대상으로', '대상자') 오탐 건너뛰기
+        if re.match(r"^(?:강의일정|일정|강의실|시간|장소|내용|신청|별\b|자\b|으로|에\b|이\b|은\b|는\b)", snip):
+            continue
+        return snip[:50]
+
+    # 2) 표(테이블) 내부에 적힌 구체적 아동/청소년 학년·연령 문구 탐색 (예: '초등학생 3~6학년')
+    for pattern in (_CHILD_GRADE_RANGE_RE, _CHILD_GRADE_MIN_RE, _BIRTH_YEAR_RANGE_RE, _AGE_RANGE_RE):
+        m = pattern.search(main_body)
+        if m:
+            return _normalize_ws(m.group(0))
+
+    return ""
+
+
+def _inspect_detail_page_info(url: str, today: date) -> dict:
+    """상세 페이지에서 접수/운영기간, 정원 마감, 실제 모집 대상 및 연령 트랙을 통합 검증합니다."""
+    empty = {
+        "expired": False,
+        "reason": "",
+        "period": "",
+        "target": "",
+        "inferred_age_group": "",
+        "is_non_child": False,
+    }
     if not url or not url.startswith(("http://", "https://")):
-        return False, "", ""
+        return empty
     if url.rstrip("/") in (BAEUMSOOP_LIST_URL.rstrip("/"), SNLIB_URL.rstrip("/")):
-        return False, "", ""
+        return empty
 
     try:
         html = fetch_html(url, timeout=8)
     except Exception:
-        return False, "", ""
+        return empty
 
     if "WELLCONN" in html or "서비스 접근 대기 중" in html:
-        return False, "", ""
+        return empty
 
     parser = CourseHTMLParser(url)
     parser.feed(html)
-    body = _normalize_ws(" ".join(parser.text_chunks))
-    if not body:
-        return False, "", ""
+    full_body = _normalize_ws(" ".join(parser.text_chunks))
+    if not full_body:
+        return empty
 
+    main_body = _extract_main_body(full_body)
+
+    # 1) 실제 모집 대상 및 성인/영아 전용 여부 추출
+    extracted_target = _extract_target_from_body(main_body)
+    inferred_age, is_non_child, non_child_reason = _classify_target_text(
+        extracted_target, main_body, today
+    )
+    if is_non_child:
+        return {
+            **empty,
+            "expired": True,
+            "is_non_child": True,
+            "reason": f"상세페이지 대상 제외({non_child_reason})",
+            "target": extracted_target,
+        }
+
+    # 2) 정원 마감(예: 정원 20명 / 총20명 + 대기접수) 판별
+    cap_m = _CAPACITY_FULL_RE.search(main_body)
+    if cap_m:
+        cur_cnt, max_cnt = int(cap_m.group(1)), int(cap_m.group(2))
+        if max_cnt > 0 and cur_cnt >= max_cnt:
+            return {
+                **empty,
+                "expired": True,
+                "reason": f"상세페이지 정원 마감({cur_cnt}/{max_cnt}명)",
+                "target": extracted_target,
+                "inferred_age_group": inferred_age,
+            }
+
+    # 3) 접수/신청/모집 기간 판별
     app_snippets = [
         _trim_labeled_snippet(m.group(1))
-        for m in _APP_PERIOD_LABEL_RE.finditer(body)
+        for m in _APP_PERIOD_LABEL_RE.finditer(main_body)
     ]
     app_snippets = [s for s in app_snippets if s]
     extracted_period = app_snippets[0] if app_snippets else ""
 
-    # 1) 상세 페이지 접수/신청/모집 기간 우선 판별
     app_end_dates: list[date] = []
+    app_start_dates: list[date] = []
     for snip in app_snippets:
         if _has_explicit_closed_status(snip):
-            return True, f"상세페이지 마감({snip[:40]})", extracted_period
+            return {
+                **empty,
+                "expired": True,
+                "reason": f"상세페이지 마감({snip[:40]})",
+                "period": extracted_period,
+                "target": extracted_target,
+                "inferred_age_group": inferred_age,
+            }
         app_end_dates.extend(_extract_end_dates(snip, today))
+        app_start_dates.extend(_extract_start_dates(snip, today))
 
     if app_end_dates:
         latest_app_end = max(app_end_dates)
         if latest_app_end < today:
-            return True, f"상세페이지 신청기간 만료(~{latest_app_end.isoformat()})", extracted_period
-        return False, "", extracted_period
+            return {
+                **empty,
+                "expired": True,
+                "reason": f"상세페이지 신청기간 만료(~{latest_app_end.isoformat()})",
+                "period": extracted_period,
+                "target": extracted_target,
+                "inferred_age_group": inferred_age,
+            }
+        return {
+            **empty,
+            "period": extracted_period,
+            "target": extracted_target,
+            "inferred_age_group": inferred_age,
+        }
 
-    # 2) 접수기간이 '~ 마감 시'처럼 개방형이거나 미표기면 운영/수업 기간 만료 여부 확인
+    # 4) 접수기간이 '~ 마감 시'처럼 개방형이거나 미표기면 운영/교육/공연 기간 검증
+    op_snippets = [
+        _trim_labeled_snippet(m.group(1))
+        for m in _OP_PERIOD_LABEL_RE.finditer(main_body)
+    ]
+    op_snippets.extend(
+        _trim_labeled_snippet(m.group(1))
+        for m in _STANDALONE_DATE_LABEL_RE.finditer(main_body)
+    )
+    op_snippets = [s for s in op_snippets if s]
+
     op_end_dates: list[date] = []
-    for m in _OP_PERIOD_LABEL_RE.finditer(body):
-        snip = _trim_labeled_snippet(m.group(1))
+    op_start_dates: list[date] = []
+    for snip in op_snippets:
         op_end_dates.extend(_extract_end_dates(snip, today))
+        op_start_dates.extend(_extract_start_dates(snip, today))
 
     if op_end_dates:
         latest_op_end = max(op_end_dates)
         if latest_op_end < today:
-            return True, f"상세페이지 수업/운영기간 만료(~{latest_op_end.isoformat()})", extracted_period
+            return {
+                **empty,
+                "expired": True,
+                "reason": f"상세페이지 수업/운영기간 종료(~{latest_op_end.isoformat()})",
+                "period": extracted_period,
+                "target": extracted_target,
+                "inferred_age_group": inferred_age,
+            }
 
-    return False, "", extracted_period
+    if op_start_dates:
+        latest_op_start = max(op_start_dates)
+        if latest_op_start < today:
+            return {
+                **empty,
+                "expired": True,
+                "reason": f"상세페이지 수업 이미 개강({latest_op_start.isoformat()})",
+                "period": extracted_period,
+                "target": extracted_target,
+                "inferred_age_group": inferred_age,
+            }
+
+    # 5) 운영기간 표기가 전혀 없는 개방형('~ 마감 시') 공고는 접수 시작 후 30일 경과 시 노후 마감으로 제외
+    if app_start_dates and not op_start_dates and not op_end_dates:
+        latest_app_start = max(app_start_dates)
+        if (today - latest_app_start).days > 30:
+            return {
+                **empty,
+                "expired": True,
+                "reason": f"개방형 선착순 접수 개시 30일 경과({latest_app_start.isoformat()})",
+                "period": extracted_period,
+                "target": extracted_target,
+                "inferred_age_group": inferred_age,
+            }
+
+    return {
+        **empty,
+        "period": extracted_period,
+        "target": extracted_target,
+        "inferred_age_group": inferred_age,
+    }
 
 
 def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
-    """신청기간이 지났거나 마감된 강좌를 텍스트·상세페이지 기준으로 제외합니다."""
+    """신청기간 만료·마감·성인 전용 강좌를 제외하고 상세페이지 기준으로 대상/연령 트랙을 교정합니다."""
     if not courses:
         return []
 
@@ -1184,6 +1486,10 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
         title = str(course.get("title", ""))
         period = str(course.get("period", ""))
         summary = str(course.get("summary", ""))
+        url = str(course.get("url", ""))
+        if url and not _is_valid_post_url(url):
+            print(f"[비강좌 URL 제외] {title} ({url})")
+            continue
         # '공고 2026-11-05' 같은 등록일은 마감일이 아니므로 period 검사 시 제외
         period_for_check = "" if period.startswith("공고 ") else period
         combined = " | ".join(p for p in (title, period_for_check, summary) if p)
@@ -1197,10 +1503,10 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
         return []
 
     active: list[dict] = []
-    detail_results: dict[int, tuple[bool, str, str]] = {}
+    detail_results: dict[int, dict] = {}
     with ThreadPoolExecutor(max_workers=6) as pool:
         future_map = {
-            pool.submit(_inspect_detail_page_period, str(c.get("url", "")), today): idx
+            pool.submit(_inspect_detail_page_info, str(c.get("url", "")), today): idx
             for idx, c in enumerate(text_passed)
         }
         for future in as_completed(future_map):
@@ -1208,13 +1514,16 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
             try:
                 detail_results[idx] = future.result()
             except Exception:
-                detail_results[idx] = (False, "", "")
+                detail_results[idx] = {}
 
+    placeholder_targets = ("", "6~8세 수준", "11~13세 수준", "홈페이지 확인", "전체")
     for idx, course in enumerate(text_passed):
-        expired, reason, extracted_period = detail_results.get(idx, (False, "", ""))
-        if expired:
-            print(f"[기간만료 제외] {course.get('title', '')} ({reason})")
+        info = detail_results.get(idx) or {}
+        if info.get("expired"):
+            print(f"[검증 제외] {course.get('title', '')} ({info.get('reason', '기간/대상 부적합')})")
             continue
+
+        extracted_period = str(info.get("period", ""))
         cur_period = _normalize_ws(str(course.get("period", "")))
         if (
             extracted_period
@@ -1223,9 +1532,29 @@ def filter_expired_courses(courses: list[dict], today: date) -> list[dict]:
                 not cur_period
                 or cur_period == "홈페이지 확인"
                 or cur_period.startswith("공고 ")
+                or any(bad in cur_period for bad in ("관심항목", "모집인원", "대기접수"))
             )
         ):
-            course["period"] = extracted_period[:45]
+            course["period"] = extracted_period[:48]
+
+        extracted_target = str(info.get("target", ""))
+        cur_target = _normalize_ws(str(course.get("target", "")))
+        if extracted_target and (
+            cur_target in placeholder_targets or cur_target.endswith("수준")
+        ):
+            course["target"] = extracted_target[:48]
+
+        inferred_age = str(info.get("inferred_age_group", ""))
+        cur_age = str(course.get("age_group", ""))
+        if inferred_age in ("6~8세", "11~13세") and inferred_age != cur_age:
+            print(
+                f"[대상교정] {course.get('title', '')}: {cur_age} → {inferred_age} "
+                f"(상세페이지 대상: {extracted_target or '확인'})"
+            )
+            course["age_group"] = inferred_age
+            if extracted_target:
+                course["target"] = extracted_target[:48]
+
         active.append(course)
 
     return active
@@ -1277,10 +1606,11 @@ def filter_and_summarize_rule_based(
         if fp and fp in seen_fp:
             continue
 
+        raw_no_lib = re.sub(r"[가-힣]*어린이도서관", "", raw)
         is_older_only = any(kw in raw for kw in older_only_kw) or item.get("category") == "청소년"
-        is_young_only = any(kw in raw for kw in young_only_kw)
+        is_young_only = any(kw in raw_no_lib for kw in young_only_kw)
         is_older = is_older_only or (any(kw in raw for kw in older_kw) and not is_young_only)
-        is_young = is_young_only or (any(kw in raw for kw in young_kw) and not is_older_only)
+        is_young = is_young_only or (any(kw in raw_no_lib for kw in young_kw) and not is_older_only)
         if not is_young and not is_older:
             continue
 
@@ -2020,7 +2350,9 @@ def update_web_briefing(
     today_str = today.strftime("%Y-%m-%d")
     updated_at_str = now_kst.strftime("%Y-%m-%d %H:%M KST")
 
-    existing = load_web_archive()
+    existing_raw = load_web_archive()
+    # 기존 아카이브 항목도 상세페이지 기준으로 기간 만료·개강 경과·정원 마감·실제 대상(연령) 재검증
+    existing = filter_expired_courses(existing_raw, today) if existing_raw else []
     merged: list[dict] = []
     seen_ids: set[str] = set()
     seen_urls: set[str] = set()
