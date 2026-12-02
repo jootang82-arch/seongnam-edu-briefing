@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-02 08:00 KST",
-  "updated_date": "2026-12-02",
+  "updated_at": "2026-12-03 08:00 KST",
+  "updated_date": "2026-12-03",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
   "total_count": 7,
-  "today_new_count": 1,
+  "today_new_count": 0,
   "count_open": 6,
   "count_upcoming": 1,
   "count_6_8": 3,
@@ -22,7 +22,7 @@
       "summary": "해오름도서관 겨울단기특강 아동 수강생 모집",
       "url": "https://www.snlib.go.kr/hor/20001/bbsPostDetail.do?postIdx=211127",
       "first_seen": "2026-12-02",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "post:www.sneducare.or.kr:9594",
