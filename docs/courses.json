@@ -1,14 +1,14 @@
 {
-  "updated_at": "2026-12-03 08:00 KST",
-  "updated_date": "2026-12-03",
+  "updated_at": "2026-12-04 08:00 KST",
+  "updated_date": "2026-12-04",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
-  "total_count": 7,
-  "today_new_count": 0,
+  "total_count": 8,
+  "today_new_count": 1,
   "count_open": 6,
-  "count_upcoming": 1,
+  "count_upcoming": 2,
   "count_6_8": 3,
   "count_11_13": 2,
-  "count_all": 2,
+  "count_all": 3,
   "courses": [
     {
       "id": "snlib:211127",
@@ -93,6 +93,20 @@
       "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211038",
       "first_seen": "2026-11-28",
       "is_new_today": false
+    },
+    {
+      "id": "snlib:211550",
+      "age_group": "전체",
+      "apply_status": "접수예정",
+      "apply_start_date": "2027-01-05",
+      "title": "[전체연령] 겨울독서교실 수강생 모집",
+      "institution": "성남시 복정도서관",
+      "target": "어린이·학생",
+      "period": "2027년",
+      "summary": "복정도서관 겨울독서교실 수강생 모집",
+      "url": "https://www.snlib.go.kr/bj/20001/bbsPostDetail.do?postIdx=211550",
+      "first_seen": "2026-12-04",
+      "is_new_today": true
     },
     {
       "id": "d148446c199b",
