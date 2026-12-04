@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-04 08:00 KST",
-  "updated_date": "2026-12-04",
+  "updated_at": "2026-12-05 08:00 KST",
+  "updated_date": "2026-12-05",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
   "total_count": 8,
-  "today_new_count": 1,
-  "count_open": 6,
-  "count_upcoming": 2,
+  "today_new_count": 0,
+  "count_open": 7,
+  "count_upcoming": 1,
   "count_6_8": 3,
   "count_11_13": 2,
   "count_all": 3,
@@ -49,6 +49,20 @@
       "period": "2026년 12월",
       "summary": "우주체험관 12월 신규 프로그램 및 행사",
       "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211302",
+      "first_seen": "2026-12-01",
+      "is_new_today": false
+    },
+    {
+      "id": "d148446c199b",
+      "age_group": "전체",
+      "apply_status": "접수중",
+      "apply_start_date": "2026-12-05",
+      "title": "[전체연령] 12월 맹산 생태체험 교실",
+      "institution": "맹산환경생태학습원",
+      "target": "유아가족 및 초등가족",
+      "period": "12월 5일 토요일",
+      "summary": "절기따라 생태원가요 및 맹산숲속이야기",
+      "url": "https://mpark.seongnam.go.kr:10003/main.php?menugrp=020101&master=reserve&act=info&master_sid=1260&SearchYear=2026&SearchMonth=12&SearchDay=05",
       "first_seen": "2026-12-01",
       "is_new_today": false
     },
@@ -106,20 +120,6 @@
       "summary": "복정도서관 겨울독서교실 수강생 모집",
       "url": "https://www.snlib.go.kr/bj/20001/bbsPostDetail.do?postIdx=211550",
       "first_seen": "2026-12-04",
-      "is_new_today": true
-    },
-    {
-      "id": "d148446c199b",
-      "age_group": "전체",
-      "apply_status": "접수예정",
-      "apply_start_date": "2026-12-05",
-      "title": "[전체연령] 12월 맹산 생태체험 교실",
-      "institution": "맹산환경생태학습원",
-      "target": "유아가족 및 초등가족",
-      "period": "12월 5일 토요일",
-      "summary": "절기따라 생태원가요 및 맹산숲속이야기",
-      "url": "https://mpark.seongnam.go.kr:10003/main.php?menugrp=020101&master=reserve&act=info&master_sid=1260&SearchYear=2026&SearchMonth=12&SearchDay=05",
-      "first_seen": "2026-12-01",
       "is_new_today": false
     }
   ]
