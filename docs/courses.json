@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-05 08:00 KST",
-  "updated_date": "2026-12-05",
+  "updated_at": "2026-12-06 08:00 KST",
+  "updated_date": "2026-12-06",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
-  "total_count": 8,
+  "total_count": 7,
   "today_new_count": 0,
-  "count_open": 7,
+  "count_open": 6,
   "count_upcoming": 1,
-  "count_6_8": 3,
+  "count_6_8": 2,
   "count_11_13": 2,
   "count_all": 3,
   "courses": [
@@ -22,20 +22,6 @@
       "summary": "해오름도서관 겨울단기특강 아동 수강생 모집",
       "url": "https://www.snlib.go.kr/hor/20001/bbsPostDetail.do?postIdx=211127",
       "first_seen": "2026-12-02",
-      "is_new_today": false
-    },
-    {
-      "id": "post:www.sneducare.or.kr:9594",
-      "age_group": "6~8세",
-      "apply_status": "접수중",
-      "apply_start_date": "2026-12-01",
-      "title": "부모(양육자) 놀이&양육 코칭",
-      "institution": "성남시 육아종합지원센터",
-      "target": "2020~2024년생 양육자",
-      "period": "12/01(화) ~ 12/05(토)",
-      "summary": "비대면 놀이 및 양육 코칭 프로그램",
-      "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9594",
-      "first_seen": "2026-12-01",
       "is_new_today": false
     },
     {
