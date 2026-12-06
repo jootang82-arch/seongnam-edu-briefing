@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-06 08:00 KST",
-  "updated_date": "2026-12-06",
+  "updated_at": "2026-12-07 08:00 KST",
+  "updated_date": "2026-12-07",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
-  "total_count": 7,
+  "total_count": 6,
   "today_new_count": 0,
-  "count_open": 6,
+  "count_open": 5,
   "count_upcoming": 1,
-  "count_6_8": 2,
+  "count_6_8": 1,
   "count_11_13": 2,
   "count_all": 3,
   "courses": [
@@ -50,20 +50,6 @@
       "summary": "절기따라 생태원가요 및 맹산숲속이야기",
       "url": "https://mpark.seongnam.go.kr:10003/main.php?menugrp=020101&master=reserve&act=info&master_sid=1260&SearchYear=2026&SearchMonth=12&SearchDay=05",
       "first_seen": "2026-12-01",
-      "is_new_today": false
-    },
-    {
-      "id": "post:www.sneducare.or.kr:9602",
-      "age_group": "6~8세",
-      "apply_status": "접수중",
-      "apply_start_date": "2026-12-02",
-      "title": "꿀잼어린이극장 팥죽할멈과 호랑이",
-      "institution": "성남시 육아종합지원센터",
-      "target": "20~24년생 유아",
-      "period": "12/02~12/06 접수",
-      "summary": "전래국악 인형극 관람 및 체험",
-      "url": "https://www.sneducare.or.kr/M000185/S001/fw/edu/parents/view.do?seq=9602",
-      "first_seen": "2026-11-29",
       "is_new_today": false
     },
     {
