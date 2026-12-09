@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-09 08:00 KST",
-  "updated_date": "2026-12-09",
+  "updated_at": "2026-12-10 08:00 KST",
+  "updated_date": "2026-12-10",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
   "total_count": 6,
-  "today_new_count": 2,
+  "today_new_count": 1,
   "count_open": 4,
   "count_upcoming": 2,
   "count_6_8": 1,
@@ -22,7 +22,7 @@
       "summary": "마음 탐험대 체험하는 미술 테라피 수업",
       "url": "https://www.snlib.go.kr/sj/20001/bbsPostDetail.do?postIdx=211572",
       "first_seen": "2026-12-09",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211302",
@@ -67,17 +67,17 @@
       "is_new_today": false
     },
     {
-      "id": "snlib:211638",
+      "id": "snlib:211657",
       "age_group": "전체",
       "apply_status": "접수예정",
-      "apply_start_date": "2027-01-04",
-      "title": "[전체연령] 겨울방학특강 수강생 모집",
-      "institution": "성남시 서현도서관",
-      "target": "초등학생 및 유아",
+      "apply_start_date": "2026-12-28",
+      "title": "[전체연령] 2027년 겨울방학특강",
+      "institution": "성남시 복정도서관",
+      "target": "어린이 및 학생",
       "period": "2027년 겨울방학",
-      "summary": "서현도서관 겨울방학특강 수강생 모집 안내",
-      "url": "https://www.snlib.go.kr/sh/20001/bbsPostDetail.do?postIdx=211638",
-      "first_seen": "2026-12-09",
+      "summary": "복정도서관 겨울방학특강 수강생 모집",
+      "url": "https://www.snlib.go.kr/bj/20001/bbsPostDetail.do?postIdx=211657",
+      "first_seen": "2026-12-10",
       "is_new_today": true
     },
     {
