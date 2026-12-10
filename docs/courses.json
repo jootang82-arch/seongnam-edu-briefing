@@ -1,14 +1,14 @@
 {
-  "updated_at": "2026-12-10 08:00 KST",
-  "updated_date": "2026-12-10",
+  "updated_at": "2026-12-11 08:00 KST",
+  "updated_date": "2026-12-11",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
-  "total_count": 6,
+  "total_count": 7,
   "today_new_count": 1,
   "count_open": 4,
-  "count_upcoming": 2,
+  "count_upcoming": 3,
   "count_6_8": 1,
   "count_11_13": 2,
-  "count_all": 3,
+  "count_all": 4,
   "courses": [
     {
       "id": "snlib:211572",
@@ -67,6 +67,20 @@
       "is_new_today": false
     },
     {
+      "id": "snlib:211673",
+      "age_group": "전체",
+      "apply_status": "접수예정",
+      "apply_start_date": "2026-12-22",
+      "title": "[전체연령] 해오름도서관 겨울방학특강",
+      "institution": "성남시 해오름도서관",
+      "target": "어린이 및 학생",
+      "period": "12월 22일 10시~ 접수",
+      "summary": "2027년 겨울방학특강 수강생 모집",
+      "url": "https://www.snlib.go.kr/hor/20001/bbsPostDetail.do?postIdx=211673",
+      "first_seen": "2026-12-11",
+      "is_new_today": true
+    },
+    {
       "id": "snlib:211657",
       "age_group": "전체",
       "apply_status": "접수예정",
@@ -78,7 +92,7 @@
       "summary": "복정도서관 겨울방학특강 수강생 모집",
       "url": "https://www.snlib.go.kr/bj/20001/bbsPostDetail.do?postIdx=211657",
       "first_seen": "2026-12-10",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211550",
