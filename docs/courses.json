@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-13 08:00 KST",
-  "updated_date": "2026-12-13",
+  "updated_at": "2026-12-14 08:00 KST",
+  "updated_date": "2026-12-14",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
   "total_count": 7,
-  "today_new_count": 1,
+  "today_new_count": 0,
   "count_open": 4,
   "count_upcoming": 3,
   "count_6_8": 1,
@@ -22,7 +22,7 @@
       "summary": "2027년 겨울 독서교실 운영 안내",
       "url": "https://www.snlib.go.kr/jw/20001/bbsPostDetail.do?postIdx=211665",
       "first_seen": "2026-12-13",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211572",
