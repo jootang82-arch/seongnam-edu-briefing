@@ -1,15 +1,57 @@
 {
-  "updated_at": "2026-12-20 08:00 KST",
-  "updated_date": "2026-12-20",
+  "updated_at": "2026-12-21 08:00 KST",
+  "updated_date": "2026-12-21",
   "web_url": "https://jootang82-arch.github.io/seongnam-edu-briefing/",
-  "total_count": 9,
+  "total_count": 12,
   "today_new_count": 3,
-  "count_open": 4,
+  "count_open": 7,
   "count_upcoming": 5,
   "count_6_8": 2,
-  "count_11_13": 3,
-  "count_all": 4,
+  "count_11_13": 4,
+  "count_all": 6,
   "courses": [
+    {
+      "id": "snlib:211830",
+      "age_group": "11~13세",
+      "apply_status": "접수중",
+      "apply_start_date": "2026-12-21",
+      "title": "도서관 미디어 창작 랩(LAB) 2기",
+      "institution": "성남시 중원도서관",
+      "target": "청소년 및 어린이",
+      "period": "2026.12.19 ~ 접수중",
+      "summary": "미디어 창작 및 제작 체험 프로그램",
+      "url": "https://www.snlib.go.kr/jw/20001/bbsPostDetail.do?postIdx=211830",
+      "first_seen": "2026-12-21",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:211681",
+      "age_group": "전체",
+      "apply_status": "접수중",
+      "apply_start_date": "2026-12-14",
+      "title": "[전체연령] 2027년 수내도서관 겨울방학특강",
+      "institution": "성남시 수내도서관",
+      "target": "전체연령 (홈페이지 확인)",
+      "period": "2026.12.11 ~ 접수중",
+      "summary": "겨울방학을 맞이하여 진행되는 도서관 특강",
+      "url": "https://www.snlib.go.kr/intro/20001/bbsPostDetail.do?postIdx=211681",
+      "first_seen": "2026-12-21",
+      "is_new_today": true
+    },
+    {
+      "id": "snlib:211706",
+      "age_group": "6~8세",
+      "apply_status": "접수중",
+      "apply_start_date": "2026-12-21",
+      "title": "톡톡! 디지털 동화나라",
+      "institution": "성남시 위례도서관",
+      "target": "유아 및 어린이",
+      "period": "2027년 1월 모집",
+      "summary": "디지털 콘텐츠를 활용한 동화나라 수업",
+      "url": "https://www.snlib.go.kr/wr/20001/bbsPostDetail.do?postIdx=211706",
+      "first_seen": "2026-12-15",
+      "is_new_today": false
+    },
     {
       "id": "snlib:211665",
       "age_group": "11~13세",
@@ -67,6 +109,20 @@
       "is_new_today": false
     },
     {
+      "id": "snlib:211741",
+      "age_group": "전체",
+      "apply_status": "접수예정",
+      "apply_start_date": "2027-01-06",
+      "title": "[전체연령] 2027년 수정도서관 겨울방학특강",
+      "institution": "성남시 수정도서관",
+      "target": "전체연령 (홈페이지 확인)",
+      "period": "2026.12.15 ~ 접수중",
+      "summary": "수정도서관 어린이 및 청소년 겨울방학특강",
+      "url": "https://www.snlib.go.kr/sj/20001/bbsPostDetail.do?postIdx=211741",
+      "first_seen": "2026-12-21",
+      "is_new_today": true
+    },
+    {
       "id": "snlib:211771",
       "age_group": "11~13세",
       "apply_status": "접수예정",
@@ -78,7 +134,7 @@
       "summary": "2027년 분당도서관 겨울독서교실 수강생 모집",
       "url": "https://www.snlib.go.kr/bd/20001/bbsPostDetail.do?postIdx=211771",
       "first_seen": "2026-12-20",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211800",
@@ -92,7 +148,7 @@
       "summary": "중원어린이도서관 2027년 방학특강 안내",
       "url": "https://www.snlib.go.kr/cjw/20001/bbsPostDetail.do?postIdx=211800",
       "first_seen": "2026-12-20",
-      "is_new_today": true
+      "is_new_today": false
     },
     {
       "id": "snlib:211823",
@@ -106,20 +162,6 @@
       "summary": "판교어린이도서관 겨울방학특강 수강생 모집",
       "url": "https://www.snlib.go.kr/cpg/20001/bbsPostDetail.do?postIdx=211823",
       "first_seen": "2026-12-20",
-      "is_new_today": true
-    },
-    {
-      "id": "snlib:211706",
-      "age_group": "6~8세",
-      "apply_status": "접수예정",
-      "apply_start_date": "2026-12-21",
-      "title": "톡톡! 디지털 동화나라",
-      "institution": "성남시 위례도서관",
-      "target": "유아 및 어린이",
-      "period": "2027년 1월 모집",
-      "summary": "디지털 콘텐츠를 활용한 동화나라 수업",
-      "url": "https://www.snlib.go.kr/wr/20001/bbsPostDetail.do?postIdx=211706",
-      "first_seen": "2026-12-15",
       "is_new_today": false
     },
     {
